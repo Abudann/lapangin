@@ -15,6 +15,7 @@ class SupabaseStorageAdapterTest extends TestCase
         Http::fake([
             'https://demo.supabase.co/storage/v1/object/lapangin-media/bukti-transfer/test.png' => Http::response(['Key' => 'lapangin-media/bukti-transfer/test.png'], 200),
             'https://demo.supabase.co/storage/v1/object/authenticated/lapangin-media/bukti-transfer/test.png' => Http::response('png-bytes', 200),
+            'https://demo.supabase.co/storage/v1/object/authenticated/lapangin-media/bukti-transfer/missing.png' => Http::response(['error' => 'not_found'], 400),
             'https://demo.supabase.co/storage/v1/object/lapangin-media' => Http::response([['name' => 'bukti-transfer/test.png']], 200),
         ]);
 
@@ -28,6 +29,7 @@ class SupabaseStorageAdapterTest extends TestCase
 
         $this->assertTrue($disk->put('bukti-transfer/test.png', 'png-bytes'));
         $this->assertTrue($disk->exists('bukti-transfer/test.png'));
+        $this->assertFalse($disk->exists('bukti-transfer/missing.png'));
         $this->assertSame(
             'https://demo.supabase.co/storage/v1/object/public/lapangin-media/bukti-transfer/test.png',
             $disk->url('bukti-transfer/test.png')
@@ -35,6 +37,6 @@ class SupabaseStorageAdapterTest extends TestCase
         $this->assertSame('png-bytes', $disk->get('bukti-transfer/test.png'));
         $this->assertTrue($disk->delete('bukti-transfer/test.png'));
 
-        Http::assertSentCount(4);
+        Http::assertSentCount(5);
     }
 }

@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\KategoriOlahraga;
 use App\Models\Lapangan;
 use App\Models\MetodePembayaran;
+use App\Models\Pembayaran;
 use App\Models\Promo;
 use App\Models\User;
 use Database\Seeders\DemoBookingSeeder;
@@ -13,6 +14,7 @@ use Database\Seeders\MasterDataSeeder;
 use Database\Seeders\UserSeeder;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class BootstrapProductionData extends Command
 {
@@ -51,8 +53,13 @@ class BootstrapProductionData extends Command
                 ]);
             }
 
+            $missingDemoProof = Pembayaran::query()
+                ->where('bukti_transfer', 'like', 'bukti-transfer/demo-%')
+                ->pluck('bukti_transfer')
+                ->contains(fn (string $path) => ! Storage::disk('public')->exists($path));
+
             if (
-                Booking::query()->count() === 0
+                (Booking::query()->count() === 0 || $missingDemoProof)
                 && Lapangan::query()->exists()
                 && User::query()->where('role', 'admin')->exists()
                 && User::query()->where('role', 'member')->exists()

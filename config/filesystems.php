@@ -46,7 +46,7 @@ return [
                 'bucket' => env('SUPABASE_STORAGE_BUCKET', 'lapangin-media'),
                 'visibility' => 'public',
                 'throw' => false,
-                'report' => false,
+                'report' => true,
             ]
             : [
                 'driver' => 'local',
@@ -54,7 +54,7 @@ return [
                 'url' => '/storage',
                 'visibility' => 'public',
                 'throw' => false,
-                'report' => false,
+                'report' => true,
             ],
 
         's3' => [

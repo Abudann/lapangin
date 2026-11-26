@@ -50,7 +50,7 @@ class SupabaseStorageAdapter implements FilesystemAdapter
 
     public function directoryExists(string $path): bool
     {
-        return true;
+        return false;
     }
 
     public function write(string $path, string $contents, Config $config): void
