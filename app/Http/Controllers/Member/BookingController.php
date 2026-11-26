@@ -1,0 +1,242 @@
+<?php
+
+namespace App\Http\Controllers\Member;
+
+use App\Http\Controllers\Controller;
+use App\Models\Booking;
+use App\Models\Lapangan;
+use App\Models\MetodePembayaran;
+use App\Services\BookingService;
+use App\Services\PricingService;
+use App\Services\PromoService;
+use Barryvdh\DomPDF\Facade\Pdf;
+use DomainException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\View\View;
+use InvalidArgumentException;
+
+class BookingController extends Controller
+{
+    private const STATUS_FILTER = [
+        'semua',
+        'menunggu_bayar',
+        'menunggu_verifikasi',
+        'terkonfirmasi',
+        'selesai',
+        'ditolak',
+        'dibatalkan',
+        'kedaluwarsa',
+    ];
+
+    public function index(Request $request, BookingService $bookingService): View
+    {
+        $bookingService->expireOverdueBookings();
+
+        $status = (string) $request->query('status', 'semua');
+        if (! in_array($status, self::STATUS_FILTER, true)) {
+            $status = 'semua';
+        }
+
+        $bookings = Booking::query()
+            ->with(['detailBookings.lapangan.kategori', 'pembayaran.metode', 'promo'])
+            ->where('member_id', $request->user()->id)
+            ->when($status !== 'semua', fn ($q) => $q->where('status_booking', $status))
+            ->latest('id')
+            ->paginate(10)
+            ->withQueryString();
+
+        $counts = Booking::query()
+            ->where('member_id', $request->user()->id)
+            ->selectRaw('status_booking, COUNT(*) as total')
+            ->groupBy('status_booking')
+            ->pluck('total', 'status_booking')
+            ->all();
+
+        return view('member.booking.index', [
+            'bookings' => $bookings,
+            'status' => $status,
+            'counts' => $counts,
+        ]);
+    }
+
+    public function previewPromo(Request $request, PricingService $pricingService, PromoService $promoService): JsonResponse
+    {
+        $validated = $request->validate([
+            'lapangan_id' => ['required', 'integer', 'exists:lapangan,id'],
+            'slots' => ['required'],
+            'kode_promo' => ['nullable', 'string', 'max:50'],
+        ]);
+
+        $slotInts = $this->parseSlots($validated['slots']);
+        if ($slotInts === []) {
+            return response()->json([
+                'valid' => false,
+                'message' => 'Pilih minimal satu slot jam terlebih dahulu.',
+                'total_biaya' => 0,
+                'potongan' => 0,
+                'total_bayar' => 0,
+            ], 422);
+        }
+
+        $lapangan = Lapangan::query()->findOrFail($validated['lapangan_id']);
+
+        try {
+            $rincian = $pricingService->hitungRincianSlots($lapangan, $slotInts);
+        } catch (InvalidArgumentException $e) {
+            return response()->json([
+                'valid' => false,
+                'message' => $e->getMessage(),
+                'total_biaya' => 0,
+                'potongan' => 0,
+                'total_bayar' => 0,
+            ], 422);
+        }
+
+        $result = $promoService->validasiPromo($validated['kode_promo'] ?? null, $rincian['total_biaya']);
+
+        return response()->json([
+            'valid' => $result['valid'],
+            'message' => $result['message'],
+            'total_biaya' => $rincian['total_biaya'],
+            'potongan' => $result['potongan'],
+            'total_bayar' => $result['total_bayar'],
+            'promo' => $result['promo'] ? [
+                'code' => $result['promo']->kode_promo,
+                'persen' => (int) $result['promo']->persen_diskon,
+                'min' => (float) $result['promo']->min_transaksi,
+            ] : null,
+        ]);
+    }
+
+    public function store(Request $request, BookingService $bookingService): RedirectResponse
+    {
+        $validated = $request->validate([
+            'lapangan_id' => ['required', 'integer', 'exists:lapangan,id'],
+            'tanggal' => ['required', 'date_format:Y-m-d'],
+            'slots' => ['required'],
+            'kode_promo' => ['nullable', 'string', 'max:50'],
+        ]);
+
+        $lapangan = Lapangan::query()->findOrFail($validated['lapangan_id']);
+        $slotInts = $this->parseSlots($validated['slots']);
+
+        if ($slotInts === []) {
+            return redirect()
+                ->route('lapangan.show', ['slug' => $lapangan->slug, 'tanggal' => $validated['tanggal']])
+                ->with('error', 'Pilih minimal satu slot jam terlebih dahulu.');
+        }
+
+        try {
+            $booking = $bookingService->createBooking(
+                $request->user(),
+                $lapangan,
+                $validated['tanggal'],
+                $slotInts,
+                $validated['kode_promo'] ?? null
+            );
+        } catch (DomainException $e) {
+            return redirect()
+                ->route('lapangan.show', ['slug' => $lapangan->slug, 'tanggal' => $validated['tanggal']])
+                ->withInput()
+                ->with('error', $e->getMessage());
+        }
+
+        return redirect()
+            ->route('member.booking.show', $booking->kode_booking)
+            ->with('success', "Booking {$booking->kode_booking} berhasil dibuat. Segera unggah bukti transfer sebelum batas bayar berakhir.");
+    }
+
+    public function show(Request $request, string $kodeBooking, BookingService $bookingService): View
+    {
+        $bookingService->expireOverdueBookings();
+
+        $booking = Booking::query()
+            ->with(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode', 'pembayaran.admin'])
+            ->where('kode_booking', $kodeBooking)
+            ->firstOrFail();
+
+        abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
+
+        $metodes = MetodePembayaran::query()
+            ->where('status_aktif', true)
+            ->orderBy('nama_metode')
+            ->get();
+
+        return view('member.booking.show', [
+            'booking' => $booking,
+            'metodes' => $metodes,
+        ]);
+    }
+
+    public function cancel(Request $request, string $kodeBooking, BookingService $bookingService): RedirectResponse
+    {
+        $booking = Booking::query()->where('kode_booking', $kodeBooking)->firstOrFail();
+
+        abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
+
+        try {
+            $bookingService->cancelByMember($booking, $request->user());
+        } catch (DomainException $e) {
+            return redirect()
+                ->route('member.booking.show', $booking->kode_booking)
+                ->with('error', $e->getMessage());
+        }
+
+        return redirect()
+            ->route('member.booking.show', $booking->kode_booking)
+            ->with('success', "Booking {$booking->kode_booking} berhasil dibatalkan.");
+    }
+
+    public function pdf(Request $request, string $kodeBooking, BookingService $bookingService): Response
+    {
+        $bookingService->expireOverdueBookings();
+
+        $booking = Booking::query()
+            ->with(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode', 'pembayaran.admin'])
+            ->where('kode_booking', $kodeBooking)
+            ->firstOrFail();
+
+        abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
+        abort_if(
+            ! in_array($booking->status_booking, ['terkonfirmasi', 'selesai'], true),
+            403,
+            'Bukti booking PDF hanya tersedia setelah pembayaran dikonfirmasi admin.'
+        );
+
+        $pdf = Pdf::loadView('pdf.bukti-booking', [
+            'booking' => $booking,
+        ])->setPaper('a4', 'portrait');
+
+        return $pdf->download("Bukti-Booking-{$booking->kode_booking}.pdf");
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function parseSlots(mixed $raw): array
+    {
+        if (is_string($raw)) {
+            $items = explode(',', $raw);
+        } elseif (is_array($raw)) {
+            $items = $raw;
+        } else {
+            return [];
+        }
+
+        $slots = [];
+        foreach ($items as $item) {
+            $trimmed = trim((string) $item);
+            if ($trimmed !== '' && is_numeric($trimmed)) {
+                $slots[] = (int) $trimmed;
+            }
+        }
+
+        $slots = array_values(array_unique($slots));
+        sort($slots);
+
+        return $slots;
+    }
+}

@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+
+class Booking extends Model
+{
+    use HasFactory;
+
+    protected $table = 'booking';
+
+    protected $fillable = [
+        'kode_booking',
+        'member_id',
+        'promo_id',
+        'tanggal_booking',
+        'total_biaya',
+        'potongan_diskon',
+        'total_bayar',
+        'status_booking',
+        'batas_bayar',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'tanggal_booking' => 'date',
+            'total_biaya' => 'decimal:2',
+            'potongan_diskon' => 'decimal:2',
+            'total_bayar' => 'decimal:2',
+            'batas_bayar' => 'datetime',
+        ];
+    }
+
+    public function member(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'member_id');
+    }
+
+    public function promo(): BelongsTo
+    {
+        return $this->belongsTo(Promo::class, 'promo_id');
+    }
+
+    public function detailBookings(): HasMany
+    {
+        return $this->hasMany(DetailBooking::class, 'booking_id');
+    }
+
+    public function pembayaran(): HasOne
+    {
+        return $this->hasOne(Pembayaran::class, 'booking_id');
+    }
+}
