@@ -4,11 +4,15 @@ namespace App\Console\Commands;
 
 use App\Models\Booking;
 use App\Models\KategoriOlahraga;
+use App\Models\Lapangan;
+use App\Models\MetodePembayaran;
+use App\Models\Promo;
 use App\Models\User;
 use Database\Seeders\DemoBookingSeeder;
 use Database\Seeders\MasterDataSeeder;
 use Database\Seeders\UserSeeder;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 class BootstrapProductionData extends Command
 {
@@ -18,32 +22,51 @@ class BootstrapProductionData extends Command
 
     public function handle(): int
     {
-        if (KategoriOlahraga::query()->count() === 0) {
-            $this->info('Menjalankan MasterDataSeeder...');
-            $this->call('db:seed', [
-                '--class' => MasterDataSeeder::class,
-                '--force' => true,
-            ]);
+        $isPgsql = DB::connection()->getDriverName() === 'pgsql';
+        $lockKey = 92240043;
+
+        if ($isPgsql) {
+            DB::statement('SELECT pg_advisory_lock(?)', [$lockKey]);
         }
 
-        if (User::query()->count() === 0 && filled(env('SEED_ADMIN_PASSWORD'))) {
-            $this->info('Menjalankan UserSeeder...');
-            $this->call('db:seed', [
-                '--class' => UserSeeder::class,
-                '--force' => true,
-            ]);
-        }
+        try {
+            $masterIncomplete = KategoriOlahraga::query()->count() === 0
+                || Lapangan::query()->count() === 0
+                || MetodePembayaran::query()->count() === 0
+                || Promo::query()->count() === 0;
 
-        if (
-            Booking::query()->count() === 0
-            && User::query()->where('role', 'admin')->exists()
-            && User::query()->where('role', 'member')->exists()
-        ) {
-            $this->info('Menjalankan DemoBookingSeeder...');
-            $this->call('db:seed', [
-                '--class' => DemoBookingSeeder::class,
-                '--force' => true,
-            ]);
+            if ($masterIncomplete) {
+                $this->info('Menjalankan MasterDataSeeder...');
+                $this->call('db:seed', [
+                    '--class' => MasterDataSeeder::class,
+                    '--force' => true,
+                ]);
+            }
+
+            if (User::query()->count() === 0 && filled(env('SEED_ADMIN_PASSWORD'))) {
+                $this->info('Menjalankan UserSeeder...');
+                $this->call('db:seed', [
+                    '--class' => UserSeeder::class,
+                    '--force' => true,
+                ]);
+            }
+
+            if (
+                Booking::query()->count() === 0
+                && Lapangan::query()->exists()
+                && User::query()->where('role', 'admin')->exists()
+                && User::query()->where('role', 'member')->exists()
+            ) {
+                $this->info('Menjalankan DemoBookingSeeder...');
+                $this->call('db:seed', [
+                    '--class' => DemoBookingSeeder::class,
+                    '--force' => true,
+                ]);
+            }
+        } finally {
+            if ($isPgsql) {
+                DB::statement('SELECT pg_advisory_unlock(?)', [$lockKey]);
+            }
         }
 
         return self::SUCCESS;
