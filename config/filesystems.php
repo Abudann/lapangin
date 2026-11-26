@@ -38,14 +38,24 @@ return [
             'report' => false,
         ],
 
-        'public' => [
-            'driver' => 'local',
-            'root' => storage_path('app/public'),
-            'url' => '/storage',
-            'visibility' => 'public',
-            'throw' => false,
-            'report' => false,
-        ],
+        'public' => env('PUBLIC_DISK_DRIVER', 'local') === 'supabase'
+            ? [
+                'driver' => 'supabase',
+                'url' => env('SUPABASE_URL'),
+                'key' => env('SUPABASE_SERVICE_ROLE_KEY'),
+                'bucket' => env('SUPABASE_STORAGE_BUCKET', 'lapangin-media'),
+                'visibility' => 'public',
+                'throw' => false,
+                'report' => false,
+            ]
+            : [
+                'driver' => 'local',
+                'root' => storage_path('app/public'),
+                'url' => '/storage',
+                'visibility' => 'public',
+                'throw' => false,
+                'report' => false,
+            ],
 
         's3' => [
             'driver' => 's3',

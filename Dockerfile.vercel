@@ -1,0 +1,78 @@
+# syntax=docker/dockerfile:1
+
+# Stage 1: PHP runtime + Composer production dependencies
+FROM php:8.4-apache-bookworm AS php-base
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        unzip \
+        libpq-dev \
+        libpng-dev \
+        libjpeg62-turbo-dev \
+        libfreetype6-dev \
+        libzip-dev \
+        libicu-dev \
+        libonig-dev \
+        libxml2-dev \
+    && docker-php-ext-configure gd --with-freetype --with-jpeg \
+    && docker-php-ext-install -j"$(nproc)" \
+        pdo_pgsql \
+        pgsql \
+        pdo_mysql \
+        gd \
+        zip \
+        intl \
+        bcmath \
+        opcache \
+    && a2enmod rewrite headers \
+    && echo "ServerName localhost" > /etc/apache2/conf-available/servername.conf \
+    && a2enconf servername \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+WORKDIR /var/www/html
+
+COPY composer.json composer.lock ./
+RUN composer install \
+        --no-dev \
+        --no-scripts \
+        --prefer-dist \
+        --no-interaction \
+        --optimize-autoloader
+
+# Stage 2: Build frontend assets (Tailwind CSS 3 + Alpine.js 3 + Vite 6)
+FROM oven/bun:1-alpine AS assets
+
+WORKDIR /app
+COPY package.json bun.lock vite.config.js tailwind.config.js postcss.config.js ./
+RUN bun install --frozen-lockfile
+
+COPY resources ./resources
+COPY app ./app
+COPY --from=php-base /var/www/html/vendor/laravel/framework/src/Illuminate/Pagination/resources/views ./vendor/laravel/framework/src/Illuminate/Pagination/resources/views
+
+RUN bun run build
+
+# Stage 3: Final production image for Vercel Container Functions
+FROM php-base AS final
+
+COPY docker/php.ini /usr/local/etc/php/conf.d/99-lapangin.ini
+COPY docker/vhost.conf /etc/apache2/sites-available/vhost.template.conf
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+COPY . /var/www/html
+COPY --from=assets /app/public/build /var/www/html/public/build
+
+RUN composer dump-autoload --no-dev --optimize --classmap-authoritative \
+    && php artisan package:discover --ansi \
+    && rm -rf /var/www/html/public/storage \
+    && php artisan storage:link \
+    && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs storage/app/public bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache
+
+ENV PORT=80
+EXPOSE 80
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

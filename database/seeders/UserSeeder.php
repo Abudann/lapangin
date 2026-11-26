@@ -56,7 +56,7 @@ class UserSeeder extends Seeder
             ]
         );
 
-        if (! app()->environment('testing')) {
+        if (app()->environment('local')) {
             $credPath = base_path('.credentials.local');
             $content = implode("\n", [
                 '# Akun Lokal LapangIn (dihasilkan oleh UserSeeder, diabaikan oleh .gitignore)',
