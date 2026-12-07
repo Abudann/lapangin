@@ -13,32 +13,40 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
+/**
+ * Pusat logika bisnis transaksi pemesanan lapangan (siklus hidup booking).
+ * Dipanggil oleh Controller agar Controller tetap ringkas dan logika ini bisa dites langsung lewat PHPUnit.
+ */
 class BookingService
 {
+    // Batas waktu upload bukti bayar setelah booking dibuat (60 menit)
     public const PAYMENT_WINDOW_MINUTES = 60;
 
+    // Dependency Injection: Laravel otomatis menyuntikkan PricingService & PromoService saat kelas ini dipakai
     public function __construct(
         private readonly PricingService $pricingService,
         private readonly PromoService $promoService,
     ) {}
 
     /**
-     * Mengubah booking berstatus 'menunggu_bayar' yang melewati batas_bayar menjadi 'kedaluwarsa'
-     * sekaligus mengembalikan kuota promo jika sebelumnya memakai promo.
+     * Auto-expire booking 'menunggu_bayar' yang sudah melewati batas_bayar -> ubah ke 'kedaluwarsa'
+     * dan kembalikan kuota promo (jika pakai promo), sekaligus menyinkronkan booking Lunas
+     * yang jadwal mainnya telah lewat menjadi 'selesai' tanpa perlu cron job terpisah.
      */
     public function expireOverdueBookings(): int
     {
-        return DB::transaction(function (): int {
+        $expiredCount = DB::transaction(function (): int {
             $overdueBookings = Booking::query()
                 ->where('status_booking', 'menunggu_bayar')
                 ->whereNotNull('batas_bayar')
                 ->where('batas_bayar', '<=', now())
-                ->lockForUpdate()
+                ->lockForUpdate() // kunci baris agar tidak diproses ganda oleh 2 request bersamaan
                 ->get();
 
             foreach ($overdueBookings as $booking) {
                 $booking->update(['status_booking' => 'kedaluwarsa']);
 
+                // Kembalikan 1 kuota promo karena booking gagal dibayar tepat waktu
                 if ($booking->promo_id) {
                     Promo::query()
                         ->where('id', $booking->promo_id)
@@ -48,10 +56,60 @@ class BookingService
 
             return $overdueBookings->count();
         });
+
+        // Sekalian tandai selesai otomatis khusus booking bayar 'lunas' yang jam mainnya sudah lewat
+        $this->completeFinishedLunasBookings();
+
+        return $expiredCount;
     }
 
     /**
-     * Mengecek apakah rentang jam pada lapangan & tanggal tertentu bentrok dengan booking aktif.
+     * Auto-selesai khusus booking 'terkonfirmasi' yang pembayarannya sudah 'lunas' (diterima)
+     * dan seluruh slot jam bermainnya telah melewati waktu saat ini.
+     * Booking berjenis 'dp' sengaja tetap 'terkonfirmasi' agar admin bisa memastikan pelunasan sisa 50% di lokasi.
+     */
+    public function completeFinishedLunasBookings(): int
+    {
+        $now = now();
+        $today = $now->toDateString();
+
+        return DB::transaction(function () use ($now, $today): int {
+            // Saring kandidat dulu di SQL: hanya status 'terkonfirmasi', bayar 'lunas' diterima,
+            // dan punya jadwal main hari ini atau sebelumnya (kompatibel MariaDB, PostgreSQL, dan SQLite).
+            $candidates = Booking::query()
+                ->with('detailBookings')
+                ->where('status_booking', 'terkonfirmasi')
+                ->whereHas('pembayaran', function ($query) {
+                    $query->where('jenis_bayar', 'lunas')
+                        ->where('status_verifikasi', 'diterima');
+                })
+                ->whereHas('detailBookings', function ($query) use ($today) {
+                    $query->whereDate('tanggal_main', '<=', $today);
+                })
+                ->lockForUpdate()
+                ->get();
+
+            $completedCount = 0;
+
+            foreach ($candidates as $booking) {
+                $latestEnd = $this->resolveLatestSlotEnd($booking);
+
+                // Hanya tandai selesai jika seluruh slot bermain pada booking ini sudah lewat
+                if ($latestEnd !== null && $latestEnd->lte($now)) {
+                    $booking->update(['status_booking' => 'selesai']);
+                    $completedCount++;
+                }
+            }
+
+            return $completedCount;
+        });
+    }
+
+    /**
+     * Mengecek bentrok jadwal memakai rumus irisan interval:
+     * jam_mulai_lama < jam_selesai_baru DAN jam_selesai_lama > jam_mulai_baru.
+     * Hanya booking aktif (menunggu_verifikasi, terkonfirmasi, selesai) atau menunggu_bayar yang belum expired
+     * yang dianggap mengunci slot.
      */
     public function isBentrok(
         int $lapanganId,
@@ -79,7 +137,8 @@ class BookingService
     }
 
     /**
-     * Membuat transaksi booking multi-slot secara atomik di dalam DB::transaction().
+     * Membuat transaksi booking multi-slot secara atomik (semua berhasil atau semua rollback).
+     * Menggabungkan: validasi aturan main -> hitung tarif -> cek bentrok (lockForUpdate) -> potong kuota promo -> simpan header & detail.
      *
      * @param  array<int, int|string>  $jamSlots
      */
@@ -90,6 +149,7 @@ class BookingService
         array $jamSlots,
         ?string $kodePromo = null
     ): Booking {
+        // Bersihkan dulu booking kadaluwarsa supaya slot yang hangus bisa langsung dipesan ulang
         $this->expireOverdueBookings();
 
         if (! $member->isMember()) {
@@ -107,6 +167,7 @@ class BookingService
             throw new DomainException('Tanggal bermain tidak boleh di masa lalu.');
         }
 
+        // Rapikan input slot jam: ubah ke int, buang duplikat, dan urutkan dari jam paling awal
         $normalizedSlots = array_values(array_unique(array_map('intval', $jamSlots)));
         sort($normalizedSlots);
 
@@ -114,6 +175,7 @@ class BookingService
             throw new DomainException('Pilih minimal satu slot jam terlebih dahulu.');
         }
 
+        // Jika main hari ini, tolak jam yang sudah mulai atau lewat dari jam sekarang
         if ($targetDate->isSameDay($today)) {
             $currentHour = (int) now()->format('G');
             foreach ($normalizedSlots as $jam) {
@@ -133,7 +195,8 @@ class BookingService
         $hasPromoInput = trim((string) $kodePromo) !== '';
 
         return DB::transaction(function () use ($member, $lapangan, $tanggalString, $rincian, $kodePromo, $hasPromoInput): Booking {
-            // Kunci record lapangan agar pemeriksaan bentrok untuk lapangan ini berjalan serial di DB transaksi.
+            // Kunci record lapangan (pessimistic lock) agar jika 2 user klik pesan di detik sama,
+            // pengecekan bentrok antre bergantian dan tidak terjadi double-booking.
             Lapangan::query()->whereKey($lapangan->id)->lockForUpdate()->first();
 
             foreach ($rincian['items'] as $item) {
@@ -143,11 +206,13 @@ class BookingService
                 }
             }
 
+            // Validasi promo di server (tidak hanya mengandalkan preview dari browser)
             $promoResult = $this->promoService->validasiPromo($kodePromo, $rincian['total_biaya']);
             if ($hasPromoInput && ! $promoResult['valid']) {
                 throw new DomainException($promoResult['message']);
             }
 
+            // Kurangi kuota promo secara atomik dengan syarat kuota > 0 agar tidak minus saat rebutan
             $promo = $promoResult['promo'];
             if ($promo !== null) {
                 $decremented = Promo::query()
@@ -162,6 +227,7 @@ class BookingService
                 }
             }
 
+            // Simpan header transaksi ke tabel 'booking'
             $booking = Booking::create([
                 'kode_booking' => $this->generateUniqueKodeBooking(),
                 'member_id' => $member->id,
@@ -174,6 +240,7 @@ class BookingService
                 'batas_bayar' => now()->addMinutes(self::PAYMENT_WINDOW_MINUTES),
             ]);
 
+            // Simpan masing-masing slot jam ke tabel 'detail_booking' (1 baris = 1 jam)
             foreach ($rincian['items'] as $item) {
                 DetailBooking::create([
                     'booking_id' => $booking->id,
@@ -191,7 +258,7 @@ class BookingService
     }
 
     /**
-     * Pembatalan booking oleh member sebelum pembayaran diterima/diverifikasi.
+     * Pembatalan oleh member: hanya boleh untuk booking milik sendiri yang belum diverifikasi (menunggu_bayar / ditolak).
      */
     public function cancelByMember(Booking $booking, User $member): Booking
     {
@@ -207,7 +274,7 @@ class BookingService
     }
 
     /**
-     * Pembatalan booking bermasalah oleh admin (FR-14).
+     * Pembatalan oleh admin: boleh membatalkan termasuk yang sudah terkonfirmasi (kasus operasional/refund).
      */
     public function cancelByAdmin(Booking $booking): Booking
     {
@@ -219,6 +286,8 @@ class BookingService
     }
 
     /**
+     * Logika pembatalan terpusat: kunci record, ubah status ke 'dibatalkan', dan kembalikan kuota promo.
+     *
      * @param  array<int, string>  $allowedStatuses
      */
     private function cancelWithAllowedStatuses(Booking $booking, array $allowedStatuses, string $errorMessage): Booking
@@ -243,7 +312,9 @@ class BookingService
     }
 
     /**
-     * Menandai booking terkonfirmasi sebagai selesai setelah jadwal berlangsung.
+     * Menandai booking 'terkonfirmasi' menjadi 'selesai' secara manual oleh admin.
+     * Diperlukan terutama untuk booking berjenis DP 50% (tidak otomatis selesai agar admin bisa
+     * memastikan pelunasan sisa 50% di lokasi), sedangkan booking Lunas otomatis selesai lewat jam main.
      */
     public function markAsCompleted(Booking $booking): Booking
     {
@@ -256,6 +327,41 @@ class BookingService
         return $booking->fresh(['member', 'promo', 'detailBookings.lapangan', 'pembayaran']);
     }
 
+    /**
+     * Menghitung waktu berakhir paling akhir dari seluruh slot detail_booking milik satu transaksi.
+     */
+    private function resolveLatestSlotEnd(Booking $booking): ?Carbon
+    {
+        $latestEnd = null;
+        $tz = config('app.timezone');
+
+        foreach ($booking->detailBookings as $detail) {
+            if (! $detail->tanggal_main) {
+                continue;
+            }
+
+            $dateStr = $detail->tanggal_main->toDateString();
+            $jamSelesai = (string) $detail->jam_selesai;
+            $jamMulai = (string) $detail->jam_mulai;
+
+            // Normalisasi jam selesai '24:00' atau '00:00' (bila mulai setelah 00:00) ke tengah malam hari berikutnya
+            if (str_starts_with($jamSelesai, '24:00') || (str_starts_with($jamSelesai, '00:00') && ! str_starts_with($jamMulai, '00:00'))) {
+                $slotEnd = Carbon::parse($dateStr, $tz)->addDay()->startOfDay();
+            } else {
+                $slotEnd = Carbon::parse("{$dateStr} {$jamSelesai}", $tz);
+            }
+
+            if ($latestEnd === null || $slotEnd->gt($latestEnd)) {
+                $latestEnd = $slotEnd;
+            }
+        }
+
+        return $latestEnd;
+    }
+
+    /**
+     * Membuat kode booking unik berformat BK-YYYYMMDD-XXXX (4 karakter acak) dengan cek duplikasi ke DB.
+     */
     private function generateUniqueKodeBooking(): string
     {
         $prefix = 'BK-' . now()->format('Ymd') . '-';

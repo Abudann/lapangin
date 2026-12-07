@@ -6,6 +6,7 @@ use App\Models\Booking;
 use App\Models\DetailBooking;
 use App\Models\Lapangan;
 use App\Models\MetodePembayaran;
+use App\Models\Pembayaran;
 use App\Models\Promo;
 use App\Models\User;
 use Database\Seeders\MasterDataSeeder;
@@ -301,5 +302,86 @@ class BookingAndReportingTest extends TestCase
         $laporanExcel = $this->actingAs($this->admin)->get(route('admin.laporan.excel', $filterParams));
         $laporanExcel->assertStatus(200);
         $this->assertStringContainsString('.xlsx', (string) $laporanExcel->headers->get('content-disposition'));
+    }
+
+    public function test_past_lunas_booking_auto_completes_on_page_load_while_past_dp_stays_confirmed(): void
+    {
+        $yesterday = now()->subDay()->toDateString();
+
+        $lunasBooking = Booking::create([
+            'kode_booking' => 'BK-FEAT-LUNAS',
+            'member_id' => $this->member->id,
+            'tanggal_booking' => $yesterday,
+            'total_biaya' => 150000,
+            'potongan_diskon' => 0,
+            'total_bayar' => 150000,
+            'status_booking' => 'terkonfirmasi',
+            'batas_bayar' => now()->subDay(),
+        ]);
+        DetailBooking::create([
+            'booking_id' => $lunasBooking->id,
+            'lapangan_id' => $this->lapangan->id,
+            'tanggal_main' => $yesterday,
+            'jam_mulai' => '18:00:00',
+            'jam_selesai' => '19:00:00',
+            'durasi_jam' => 1,
+            'subtotal' => 150000,
+        ]);
+        Pembayaran::create([
+            'booking_id' => $lunasBooking->id,
+            'metode_id' => $this->metode->id,
+            'admin_id' => $this->admin->id,
+            'jenis_bayar' => 'lunas',
+            'jumlah_bayar' => 150000,
+            'bukti_transfer' => 'bukti-transfer/feat-lunas.jpg',
+            'tanggal_bayar' => now()->subDay(),
+            'status_verifikasi' => 'diterima',
+        ]);
+
+        $dpBooking = Booking::create([
+            'kode_booking' => 'BK-FEAT-DP',
+            'member_id' => $this->member->id,
+            'tanggal_booking' => $yesterday,
+            'total_biaya' => 150000,
+            'potongan_diskon' => 0,
+            'total_bayar' => 150000,
+            'status_booking' => 'terkonfirmasi',
+            'batas_bayar' => now()->subDay(),
+        ]);
+        DetailBooking::create([
+            'booking_id' => $dpBooking->id,
+            'lapangan_id' => $this->lapangan->id,
+            'tanggal_main' => $yesterday,
+            'jam_mulai' => '19:00:00',
+            'jam_selesai' => '20:00:00',
+            'durasi_jam' => 1,
+            'subtotal' => 150000,
+        ]);
+        Pembayaran::create([
+            'booking_id' => $dpBooking->id,
+            'metode_id' => $this->metode->id,
+            'admin_id' => $this->admin->id,
+            'jenis_bayar' => 'dp',
+            'jumlah_bayar' => 75000,
+            'bukti_transfer' => 'bukti-transfer/feat-dp.jpg',
+            'tanggal_bayar' => now()->subDay(),
+            'status_verifikasi' => 'diterima',
+        ]);
+
+        // Begitu member membuka halaman riwayat booking, transaksi lunas yang sudah lewat otomatis menjadi 'selesai',
+        // sedangkan transaksi DP 50% tetap 'terkonfirmasi' sampai diselesaikan manual oleh admin.
+        $this->actingAs($this->member)
+            ->get(route('member.booking.index'))
+            ->assertStatus(200);
+
+        $this->assertSame('selesai', $lunasBooking->fresh()->status_booking);
+        $this->assertSame('terkonfirmasi', $dpBooking->fresh()->status_booking);
+
+        // Admin tetap bisa menandai booking DP selesai secara manual setelah pelunasan di lokasi
+        $this->actingAs($this->admin)
+            ->patch(route('admin.booking.complete', $dpBooking))
+            ->assertSessionHas('success');
+
+        $this->assertSame('selesai', $dpBooking->fresh()->status_booking);
     }
 }

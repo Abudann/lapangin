@@ -6,6 +6,8 @@ use App\Models\Booking;
 use App\Models\DetailBooking;
 use App\Models\KategoriOlahraga;
 use App\Models\Lapangan;
+use App\Models\MetodePembayaran;
+use App\Models\Pembayaran;
 use App\Models\Promo;
 use App\Models\User;
 use App\Services\BookingService;
@@ -13,6 +15,7 @@ use App\Services\PricingService;
 use App\Services\PromoService;
 use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use InvalidArgumentException;
 use Tests\TestCase;
 
@@ -270,5 +273,172 @@ class BookingServicesWhiteBoxTest extends TestCase
 
         $this->expectException(DomainException::class);
         $this->bookingService->cancelByAdmin($completed);
+    }
+
+    public function test_complete_finished_lunas_bookings_only_completes_past_lunas_not_dp_or_ongoing(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-12-07 15:30:00', config('app.timezone')));
+
+        try {
+            $admin = User::factory()->admin()->create();
+            $metode = MetodePembayaran::create([
+                'nama_metode' => 'Transfer BCA',
+                'nomor_rekening' => '1234567890',
+                'atas_nama' => 'LapangIn Test',
+                'status_aktif' => true,
+            ]);
+
+            // 1. Lunas & seluruh slot hari ini sudah berakhir (13:00-15:00) -> harus otomatis selesai
+            $lunasPastToday = Booking::create([
+                'kode_booking' => 'BK-AUTO-LUNAS1',
+                'member_id' => $this->member->id,
+                'tanggal_booking' => '2026-12-07',
+                'total_biaya' => 200000,
+                'potongan_diskon' => 0,
+                'total_bayar' => 200000,
+                'status_booking' => 'terkonfirmasi',
+                'batas_bayar' => now()->subHours(3),
+            ]);
+            DetailBooking::create([
+                'booking_id' => $lunasPastToday->id,
+                'lapangan_id' => $this->lapangan->id,
+                'tanggal_main' => '2026-12-07',
+                'jam_mulai' => '13:00:00',
+                'jam_selesai' => '14:00:00',
+                'durasi_jam' => 1,
+                'subtotal' => 100000,
+            ]);
+            DetailBooking::create([
+                'booking_id' => $lunasPastToday->id,
+                'lapangan_id' => $this->lapangan->id,
+                'tanggal_main' => '2026-12-07',
+                'jam_mulai' => '14:00:00',
+                'jam_selesai' => '15:00:00',
+                'durasi_jam' => 1,
+                'subtotal' => 100000,
+            ]);
+            Pembayaran::create([
+                'booking_id' => $lunasPastToday->id,
+                'metode_id' => $metode->id,
+                'admin_id' => $admin->id,
+                'jenis_bayar' => 'lunas',
+                'jumlah_bayar' => 200000,
+                'bukti_transfer' => 'bukti-transfer/lunas-1.jpg',
+                'tanggal_bayar' => now()->subHours(4),
+                'status_verifikasi' => 'diterima',
+            ]);
+
+            // 2. Lunas tapi slot terakhir (15:00-16:00) masih berjalan di pukul 15:30 -> tetap terkonfirmasi
+            $lunasOngoing = Booking::create([
+                'kode_booking' => 'BK-AUTO-LUNAS2',
+                'member_id' => $this->member->id,
+                'tanggal_booking' => '2026-12-07',
+                'total_biaya' => 200000,
+                'potongan_diskon' => 0,
+                'total_bayar' => 200000,
+                'status_booking' => 'terkonfirmasi',
+                'batas_bayar' => now()->subHours(2),
+            ]);
+            DetailBooking::create([
+                'booking_id' => $lunasOngoing->id,
+                'lapangan_id' => $this->lapangan->id,
+                'tanggal_main' => '2026-12-07',
+                'jam_mulai' => '14:00:00',
+                'jam_selesai' => '15:00:00',
+                'durasi_jam' => 1,
+                'subtotal' => 100000,
+            ]);
+            DetailBooking::create([
+                'booking_id' => $lunasOngoing->id,
+                'lapangan_id' => $this->lapangan->id,
+                'tanggal_main' => '2026-12-07',
+                'jam_mulai' => '15:00:00',
+                'jam_selesai' => '16:00:00',
+                'durasi_jam' => 1,
+                'subtotal' => 100000,
+            ]);
+            Pembayaran::create([
+                'booking_id' => $lunasOngoing->id,
+                'metode_id' => $metode->id,
+                'admin_id' => $admin->id,
+                'jenis_bayar' => 'lunas',
+                'jumlah_bayar' => 200000,
+                'bukti_transfer' => 'bukti-transfer/lunas-2.jpg',
+                'tanggal_bayar' => now()->subHours(3),
+                'status_verifikasi' => 'diterima',
+            ]);
+
+            // 3. DP 50% walau jam mainnya sudah lewat kemarin -> tetap terkonfirmasi (harus manual admin)
+            $dpPast = Booking::create([
+                'kode_booking' => 'BK-AUTO-DP1',
+                'member_id' => $this->member->id,
+                'tanggal_booking' => '2026-12-06',
+                'total_biaya' => 150000,
+                'potongan_diskon' => 0,
+                'total_bayar' => 150000,
+                'status_booking' => 'terkonfirmasi',
+                'batas_bayar' => now()->subDay(),
+            ]);
+            DetailBooking::create([
+                'booking_id' => $dpPast->id,
+                'lapangan_id' => $this->lapangan->id,
+                'tanggal_main' => '2026-12-06',
+                'jam_mulai' => '18:00:00',
+                'jam_selesai' => '19:00:00',
+                'durasi_jam' => 1,
+                'subtotal' => 150000,
+            ]);
+            Pembayaran::create([
+                'booking_id' => $dpPast->id,
+                'metode_id' => $metode->id,
+                'admin_id' => $admin->id,
+                'jenis_bayar' => 'dp',
+                'jumlah_bayar' => 75000,
+                'bukti_transfer' => 'bukti-transfer/dp-1.jpg',
+                'tanggal_bayar' => now()->subDay(),
+                'status_verifikasi' => 'diterima',
+            ]);
+
+            // 4. Lunas kemarin (20:00-21:00) -> harus otomatis selesai
+            $lunasYesterday = Booking::create([
+                'kode_booking' => 'BK-AUTO-LUNAS3',
+                'member_id' => $this->member->id,
+                'tanggal_booking' => '2026-12-06',
+                'total_biaya' => 150000,
+                'potongan_diskon' => 0,
+                'total_bayar' => 150000,
+                'status_booking' => 'terkonfirmasi',
+                'batas_bayar' => now()->subDay(),
+            ]);
+            DetailBooking::create([
+                'booking_id' => $lunasYesterday->id,
+                'lapangan_id' => $this->lapangan->id,
+                'tanggal_main' => '2026-12-06',
+                'jam_mulai' => '20:00:00',
+                'jam_selesai' => '21:00:00',
+                'durasi_jam' => 1,
+                'subtotal' => 150000,
+            ]);
+            Pembayaran::create([
+                'booking_id' => $lunasYesterday->id,
+                'metode_id' => $metode->id,
+                'admin_id' => $admin->id,
+                'jenis_bayar' => 'lunas',
+                'jumlah_bayar' => 150000,
+                'bukti_transfer' => 'bukti-transfer/lunas-3.jpg',
+                'tanggal_bayar' => now()->subDay(),
+                'status_verifikasi' => 'diterima',
+            ]);
+
+            $completedCount = $this->bookingService->completeFinishedLunasBookings();
+
+            $this->assertSame(2, $completedCount);
+            $this->assertSame('selesai', $lunasPastToday->fresh()->status_booking);
+            $this->assertSame('terkonfirmasi', $lunasOngoing->fresh()->status_booking);
+            $this->assertSame('terkonfirmasi', $dpPast->fresh()->status_booking);
+            $this->assertSame('selesai', $lunasYesterday->fresh()->status_booking);
+        } finally {
+            Carbon::setTestNow();
+        }
     }
 }
