@@ -6,6 +6,15 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * Model rincian slot jam per transaksi booking (tabel `detail_booking`): 1 baris = 1 slot (1 jam) di lapangan & tanggal tertentu.
+ * Memungkinkan 1 transaksi booking berisi beberapa slot sekaligus (termasuk campuran tarif siang dan malam).
+ */
+/**
+ * Model rincian slot per jam dalam satu transaksi (tabel `detail_booking`):
+ * tanggal main, jam mulai–selesai, durasi, dan subtotal tarif siang/malam.
+ * Relasi N:1 ke `booking` dan N:1 ke `lapangan`.
+ */
 class DetailBooking extends Model
 {
     use HasFactory;

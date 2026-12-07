@@ -16,8 +16,15 @@ use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
+/**
+ * Rekap laporan transaksi booking & pendapatan di panel Admin,
+ * sekaligus ekspor ke PDF (DomPDF A4 landscape) dan Excel (.xlsx via Maatwebsite/Excel).
+ */
 class LaporanController extends Controller
 {
+    /**
+     * Halaman rekap laporan web (GET /admin/laporan -> resources/views/admin/laporan/index.blade.php).
+     */
     public function index(Request $request, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
@@ -35,6 +42,9 @@ class LaporanController extends Controller
         ]);
     }
 
+    /**
+     * Unduh laporan dalam format PDF A4 landscape memakai filter yang sama dengan halaman web.
+     */
     public function exportPdf(Request $request, BookingService $bookingService): Response
     {
         $bookingService->expireOverdueBookings();
@@ -52,6 +62,9 @@ class LaporanController extends Controller
         return $pdf->download("Laporan-Booking-{$filters['dari']}-sd-{$filters['sampai']}.pdf");
     }
 
+    /**
+     * Unduh laporan dalam format spreadsheet Excel (.xlsx) melalui class LaporanBookingExport.
+     */
     public function exportExcel(Request $request, BookingService $bookingService): BinaryFileResponse
     {
         $bookingService->expireOverdueBookings();
@@ -66,6 +79,9 @@ class LaporanController extends Controller
     }
 
     /**
+     * Memvalidasi parameter filter (rentang tanggal default awal bulan s.d. hari ini, status default 'valid').
+     * Jika user membalik urutan tanggal (dari > sampai), otomatis ditukar.
+     *
      * @return array{dari: string, sampai: string, status: string, kategori_id: ?int}
      */
     private function extractFilters(Request $request): array
@@ -92,6 +108,9 @@ class LaporanController extends Controller
         ];
     }
 
+    /**
+     * Satu query builder bersama untuk tampilan web, PDF, dan Excel agar angka laporan selalu identik.
+     */
     private function queryFilteredBookings(array $filters): Builder
     {
         return Booking::query()
@@ -115,6 +134,8 @@ class LaporanController extends Controller
     }
 
     /**
+     * Menghitung ringkasan angka (total transaksi, omzet transaksi valid, diskon, dan dana terbayar).
+     *
      * @param  Collection<int, Booking>  $bookings
      * @return array{total_transaksi: int, total_valid: int, total_omzet: float, total_diskon: float, total_terbayar: float}
      */

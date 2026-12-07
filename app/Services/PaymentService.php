@@ -13,6 +13,10 @@ use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use Throwable;
 
+/**
+ * Logika alur pembayaran: unggah bukti transfer oleh member (termasuk upload ulang jika ditolak)
+ * serta verifikasi terima/tolak oleh admin secara atomik.
+ */
 class PaymentService
 {
     public function __construct(
@@ -21,7 +25,8 @@ class PaymentService
     ) {}
 
     /**
-     * Mengunggah bukti pembayaran DP 50% atau Lunas dari member.
+     * Menyimpan bukti transfer DP 50% atau Lunas dari member dan mengubah status booking ke 'menunggu_verifikasi'.
+     * Jika status sebelumnya 'ditolak', slot dicek ulang dulu apakah keburu diambil member lain.
      */
     public function submitPayment(
         Booking $booking,
@@ -54,12 +59,14 @@ class PaymentService
             throw new DomainException('Metode pembayaran tidak tersedia atau sedang dinonaktifkan.');
         }
 
+        // Hitung nominal resmi di server (tidak percaya input harga dari form browser)
         try {
             $jumlahBayar = $this->pricingService->hitungJumlahBayar((float) $booking->total_bayar, $jenisBayar);
         } catch (InvalidArgumentException $e) {
             throw new DomainException($e->getMessage(), 0, $e);
         }
 
+        // Simpan file ke disk 'public' (lokal: storage/app/public, produksi: Supabase Storage)
         $newPath = $buktiFile->store('bukti-transfer', 'public');
         $oldPathToDelete = null;
 
@@ -75,6 +82,7 @@ class PaymentService
                     throw new DomainException('Status booking berubah dan tidak lagi menerima bukti transfer.');
                 }
 
+                // Saat booking 'ditolak', slot sempat lepas. Cek ulang bentrok sebelum menerima upload ulang.
                 if ($lockedBooking->status_booking === 'ditolak') {
                     foreach ($lockedBooking->detailBookings as $detail) {
                         if ($this->bookingService->isBentrok(
@@ -89,11 +97,13 @@ class PaymentService
                     }
                 }
 
+                // Tandai file bukti lama (jika upload ulang) untuk dihapus setelah transaksi DB sukses
                 $existing = $lockedBooking->pembayaran;
                 if ($existing && $existing->bukti_transfer && $existing->bukti_transfer !== $newPath) {
                     $oldPathToDelete = $existing->bukti_transfer;
                 }
 
+                // 1 booking hanya punya 1 record pembayaran aktif (updateOrCreate menimpa yang ditolak)
                 $record = Pembayaran::query()->updateOrCreate(
                     ['booking_id' => $lockedBooking->id],
                     [
@@ -113,6 +123,7 @@ class PaymentService
                 return $record->fresh(['booking', 'metode']);
             });
         } catch (Throwable $e) {
+            // Jika transaksi DB gagal, hapus file yang terlanjur terunggah agar tidak jadi sampah storage
             Storage::disk('public')->delete($newPath);
             throw $e;
         }
@@ -125,7 +136,9 @@ class PaymentService
     }
 
     /**
-     * Memverifikasi bukti pembayaran oleh admin ('diterima' atau 'ditolak').
+     * Verifikasi pembayaran oleh admin:
+     * - 'diterima' -> status_booking menjadi 'terkonfirmasi' (member bisa unduh bukti PDF)
+     * - 'ditolak'  -> wajib isi catatan_admin, status_booking menjadi 'ditolak' (member boleh upload ulang)
      */
     public function verifyPayment(
         Pembayaran $pembayaran,
@@ -150,13 +163,14 @@ class PaymentService
             $locked = Pembayaran::query()
                 ->with('booking')
                 ->whereKey($pembayaran->id)
-                ->lockForUpdate()
+                ->lockForUpdate() // cegah 2 admin memverifikasi bukti yang sama secara bersamaan
                 ->firstOrFail();
 
             if ($locked->status_verifikasi !== 'menunggu') {
                 throw new DomainException('Pembayaran ini sudah diproses sebelumnya.');
             }
 
+            // Update tabel pembayaran & tabel booking dalam 1 transaksi atomik agar status selalu sinkron
             $locked->update([
                 'admin_id' => $admin->id,
                 'status_verifikasi' => $keputusan,

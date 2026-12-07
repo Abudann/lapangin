@@ -9,6 +9,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 
+/**
+ * Model data lapangan olahraga (tabel `lapangan`): menyimpan slug URL, tarif siang/malam, fasilitas JSON, dan status aktif.
+ * Relasi: milik 1 KategoriOlahraga (N:1) dan terhubung ke banyak DetailBooking (1:N).
+ */
 class Lapangan extends Model
 {
     use HasFactory;

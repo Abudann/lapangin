@@ -9,6 +9,9 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
+/**
+ * CRUD master Kode Promo di panel Admin (persentase diskon, minimal transaksi, kuota, dan masa berlaku).
+ */
 class PromoController extends Controller
 {
     public function index(Request $request): View
@@ -67,6 +70,9 @@ class PromoController extends Controller
             ->with('success', 'Promo berhasil diperbarui.');
     }
 
+    /**
+     * Menghapus promo — ditolak jika sudah pernah terpakai di booking agar riwayat diskon tetap utuh.
+     */
     public function destroy(Promo $promo): RedirectResponse
     {
         if ($promo->bookings()->exists()) {
@@ -80,6 +86,9 @@ class PromoController extends Controller
             ->with('success', 'Promo berhasil dihapus.');
     }
 
+    /**
+     * Menormalkan kode promo ke huruf besar lalu memvalidasi keunikan, persen (1–100), kuota, dan tanggal berlaku.
+     */
     private function validateData(Request $request, ?int $ignoreId = null): array
     {
         $request->merge([

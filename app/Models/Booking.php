@@ -8,6 +8,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
+/**
+ * Model header transaksi pemesanan (tabel `booking`): menyimpan kode unik, total biaya/diskon/bayar, status, dan batas bayar 60 menit.
+ * Relasi: milik 1 member & opsional 1 promo; memiliki banyak DetailBooking (1:N) dan maksimal 1 Pembayaran (1:1).
+ */
+/**
+ * Model header transaksi pemesanan (tabel `booking`): menyimpan kode unik, total biaya, diskon,
+ * status siklus hidup (7 status), dan batas bayar 60 menit.
+ * Relasi: milik User (`member`) & Promo (opsional), punya banyak DetailBooking (1:N) dan 1 Pembayaran (1:1).
+ */
 class Booking extends Model
 {
     use HasFactory;

@@ -18,6 +18,10 @@ use Illuminate\Http\Response;
 use Illuminate\View\View;
 use InvalidArgumentException;
 
+/**
+ * Mengelola seluruh alur booking sisi Member: riwayat, preview promo AJAX, simpan booking,
+ * detail transaksi, pembatalan, dan unduh bukti booking PDF.
+ */
 class BookingController extends Controller
 {
     private const STATUS_FILTER = [
@@ -31,6 +35,9 @@ class BookingController extends Controller
         'kedaluwarsa',
     ];
 
+    /**
+     * Halaman Riwayat Booking Saya (GET /booking -> resources/views/member/booking/index.blade.php).
+     */
     public function index(Request $request, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
@@ -40,6 +47,7 @@ class BookingController extends Controller
             $status = 'semua';
         }
 
+        // Ambil hanya booking milik user yang login, di-filter status jika dipilih
         $bookings = Booking::query()
             ->with(['detailBookings.lapangan.kategori', 'pembayaran.metode', 'promo'])
             ->where('member_id', $request->user()->id)
@@ -48,6 +56,7 @@ class BookingController extends Controller
             ->paginate(10)
             ->withQueryString();
 
+        // Hitung jumlah booking per status untuk badge pada tab filter
         $counts = Booking::query()
             ->where('member_id', $request->user()->id)
             ->selectRaw('status_booking, COUNT(*) as total')
@@ -62,6 +71,10 @@ class BookingController extends Controller
         ]);
     }
 
+    /**
+     * Endpoint AJAX validasi kode promo sebelum checkout (POST /booking/preview-promo).
+     * Perhitungan tarif & potongan didelegasikan ke PricingService dan PromoService.
+     */
     public function previewPromo(Request $request, PricingService $pricingService, PromoService $promoService): JsonResponse
     {
         $validated = $request->validate([
@@ -111,6 +124,10 @@ class BookingController extends Controller
         ]);
     }
 
+    /**
+     * Menyimpan transaksi booking baru (POST /booking).
+     * Logika anti-bentrok, kunci baris DB, dan potong kuota promo sepenuhnya dikerjakan BookingService.
+     */
     public function store(Request $request, BookingService $bookingService): RedirectResponse
     {
         $validated = $request->validate([
@@ -149,6 +166,9 @@ class BookingController extends Controller
             ->with('success', "Booking {$booking->kode_booking} berhasil dibuat. Segera unggah bukti transfer sebelum batas bayar berakhir.");
     }
 
+    /**
+     * Halaman Detail Booking & Form Upload Bukti Transfer (GET /booking/{kodeBooking}).
+     */
     public function show(Request $request, string $kodeBooking, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
@@ -158,6 +178,7 @@ class BookingController extends Controller
             ->where('kode_booking', $kodeBooking)
             ->firstOrFail();
 
+        // Cegah IDOR: member hanya boleh membuka booking miliknya sendiri
         abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
 
         $metodes = MetodePembayaran::query()
@@ -171,6 +192,9 @@ class BookingController extends Controller
         ]);
     }
 
+    /**
+     * Membatalkan booking milik sendiri sebelum pembayaran diterima (POST /booking/{kodeBooking}/batal).
+     */
     public function cancel(Request $request, string $kodeBooking, BookingService $bookingService): RedirectResponse
     {
         $booking = Booking::query()->where('kode_booking', $kodeBooking)->firstOrFail();
@@ -190,6 +214,10 @@ class BookingController extends Controller
             ->with('success', "Booking {$booking->kode_booking} berhasil dibatalkan.");
     }
 
+    /**
+     * Mengunduh Bukti Booking PDF via DomPDF (GET /booking/{kodeBooking}/pdf).
+     * Dilindungi 2 lapis 403: harus pemilik booking AND status sudah 'terkonfirmasi' atau 'selesai'.
+     */
     public function pdf(Request $request, string $kodeBooking, BookingService $bookingService): Response
     {
         $bookingService->expireOverdueBookings();
@@ -214,6 +242,8 @@ class BookingController extends Controller
     }
 
     /**
+     * Menormalkan input slot dari form/AJAX (baik string koma "18,19" maupun array) menjadi array integer terurut.
+     *
      * @return array<int, int>
      */
     private function parseSlots(mixed $raw): array

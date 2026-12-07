@@ -10,6 +10,9 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
+/**
+ * CRUD pengelolaan akun Admin dan Member dari panel Admin.
+ */
 class UserController extends Controller
 {
     public function index(Request $request): View
@@ -87,6 +90,7 @@ class UserController extends Controller
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
         ]);
 
+        // Cegah admin menurunkan role akunnya sendiri agar tidak terkunci dari panel admin
         if ($user->id === $request->user()->id && $data['role'] !== 'admin') {
             return back()
                 ->withInput()
@@ -108,6 +112,9 @@ class UserController extends Controller
             ->with('success', 'Data pengguna berhasil diperbarui.');
     }
 
+    /**
+     * Menghapus pengguna — menolak hapus akun sendiri dan akun yang sudah punya riwayat booking/verifikasi.
+     */
     public function destroy(Request $request, User $user): RedirectResponse
     {
         if ($user->id === $request->user()->id) {

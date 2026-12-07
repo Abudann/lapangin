@@ -12,19 +12,30 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
+/**
+ * Menangani seluruh halaman publik LapangIn (beranda, katalog, detail lapangan, cek slot, lacak).
+ * Method-method di sini dipanggil langsung dari grup rute publik di routes/web.php.
+ */
 class HomeController extends Controller
 {
+    /**
+     * Halaman Beranda — dipanggil oleh Route::get('/', [HomeController::class, 'index']).
+     * Nama 'index' adalah nama method di sini; tampilan HTML-nya ditentukan di baris return view('home', ...)
+     * yang otomatis merujuk ke file resources/views/home.blade.php.
+     */
     public function index(SlotAvailabilityService $slots, BookingService $bookingService): View
     {
+        // Sinkronkan dulu booking lewat batas bayar 60 menit agar slot yang tampil akurat
         $bookingService->expireOverdueBookings();
 
         $kategori = KategoriOlahraga::query()->orderBy('nama_kategori')->get();
         $lapangan = Lapangan::query()
-            ->with('kategori')
+            ->with('kategori') // eager load relasi kategori supaya hemat query (hindari N+1)
             ->orderByDesc('status_aktif')
             ->orderBy('nama_lapangan')
             ->get();
 
+        // Ambil 1 lapangan aktif pertama untuk widget pratinjau jadwal hari ini di beranda
         $featured = $lapangan->firstWhere('status_aktif', true) ?? $lapangan->first();
         $days = $slots->upcomingDays(7);
         $todayDate = $days[0]['date'];
@@ -33,6 +44,7 @@ class HomeController extends Controller
             ? ($slots->bookedHoursForDates($featured->id, [$todayDate])[$todayDate] ?? [])
             : [];
 
+        // Kirim data ke resources/views/home.blade.php (dot notation Laravel: 'home' = views/home.blade.php)
         return view('home', [
             'kategori' => $kategori,
             'lapangan' => $lapangan,
@@ -43,6 +55,9 @@ class HomeController extends Controller
         ]);
     }
 
+    /**
+     * Halaman Katalog Lapangan — dipanggil oleh GET /lapangan -> resources/views/lapangan/index.blade.php.
+     */
     public function catalog(Request $request): View
     {
         $kategori = KategoriOlahraga::query()->orderBy('nama_kategori')->get();
@@ -52,6 +67,7 @@ class HomeController extends Controller
             ->orderBy('nama_lapangan')
             ->get();
 
+        // 'lapangan.index' merujuk ke resources/views/lapangan/index.blade.php
         return view('lapangan.index', [
             'kategori' => $kategori,
             'lapangan' => $lapangan,
@@ -60,19 +76,28 @@ class HomeController extends Controller
         ]);
     }
 
+    /**
+     * Halaman Detail Lapangan & Pilih Slot — dipanggil oleh GET /lapangan/{slug}.
+     * Cukup 1 template Blade (resources/views/lapangan/show.blade.php) untuk semua lapangan:
+     * parameter $slug dari URL dipakai mengambil baris lapangan yang cocok dari database,
+     * lalu datanya dikirim ke view (tidak perlu bikin halaman/if-else terpisah per cabang olahraga).
+     */
     public function show(Request $request, string $slug, SlotAvailabilityService $slots, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
 
+        // Cari 1 lapangan berdasarkan slug URL; jika tidak ada, otomatis tampilkan 404 Not Found
         $lapangan = Lapangan::query()
             ->with('kategori')
             ->where('slug', $slug)
             ->firstOrFail();
 
+        // Siapkan kalender 7 hari ke depan beserta daftar jam yang sudah terpesan di masing-masing tanggal
         $days = $slots->upcomingDays(7);
         $dates = array_column($days, 'date');
         $booked = $slots->bookedHoursForDates($lapangan->id, $dates);
 
+        // Daftar promo aktif untuk referensi hitung estimasi di Alpine.js (validasi akhir tetap di server)
         $promos = Promo::query()
             ->where('status_aktif', true)
             ->where('kuota', '>', 0)
@@ -86,6 +111,7 @@ class HomeController extends Controller
             ])
             ->all();
 
+        // 'lapangan.show' merujuk ke resources/views/lapangan/show.blade.php
         return view('lapangan.show', [
             'lapangan' => $lapangan,
             'days' => $days,
@@ -96,6 +122,10 @@ class HomeController extends Controller
         ]);
     }
 
+    /**
+     * Endpoint JSON ketersediaan slot (GET /lapangan/{slug}/slots?tanggal=YYYY-MM-DD).
+     * Dipakai front-end untuk menyegarkan daftar jam terpesan secara real-time tanpa reload halaman.
+     */
     public function slots(Request $request, string $slug, SlotAvailabilityService $slots, BookingService $bookingService): JsonResponse
     {
         $bookingService->expireOverdueBookings();
@@ -119,6 +149,10 @@ class HomeController extends Controller
         ]);
     }
 
+    /**
+     * Halaman Lacak Booking Publik (GET /lacak?kode=BK-...) -> resources/views/lacak.blade.php.
+     * Relasi 'member' sengaja tidak dimuat agar data pribadi pemesan (email/telepon) tidak terekspos ke publik.
+     */
     public function track(Request $request, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();

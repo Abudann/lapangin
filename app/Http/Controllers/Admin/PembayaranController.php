@@ -11,10 +11,16 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
+/**
+ * Antrean verifikasi bukti transfer di panel Admin (terima / tolak pembayaran member).
+ */
 class PembayaranController extends Controller
 {
     private const STATUS_FILTER = ['menunggu', 'diterima', 'ditolak', 'semua'];
 
+    /**
+     * Menampilkan daftar pembayaran dengan tab status (default 'menunggu') dan pencarian kode/member.
+     */
     public function index(Request $request, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
@@ -53,6 +59,10 @@ class PembayaranController extends Controller
         ]);
     }
 
+    /**
+     * Memproses keputusan verifikasi admin ('diterima' atau 'ditolak').
+     * Catatan admin wajib diisi saat menolak; update atomik ke pembayaran + booking dikerjakan PaymentService.
+     */
     public function verify(Request $request, Pembayaran $pembayaran, PaymentService $paymentService): RedirectResponse
     {
         $validated = $request->validate([

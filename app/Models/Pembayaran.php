@@ -7,6 +7,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Storage;
 
+/**
+ * Model bukti pembayaran DP 50% atau Lunas (tabel `pembayaran`), berelasi 1:1 dengan `booking`.
+ * Menyimpan path file bukti transfer, nominal bayar, status verifikasi, admin verifikator, dan catatan penolakan.
+ */
+/**
+ * Model bukti pembayaran transfer DP 50% / Lunas (tabel `pembayaran`, relasi 1:1 dengan `booking`).
+ * Menyimpan file bukti, status verifikasi admin ('menunggu'/'diterima'/'ditolak'), dan catatan penolakan.
+ */
 class Pembayaran extends Model
 {
     use HasFactory;

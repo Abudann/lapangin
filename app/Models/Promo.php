@@ -6,6 +6,10 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * Model voucher diskon (tabel `promo`): menyimpan kode, persen diskon, syarat minimal transaksi, kuota, dan masa berlaku.
+ * Relasi 1:N ke tabel `booking`.
+ */
 class Promo extends Model
 {
     use HasFactory;

@@ -8,6 +8,10 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Storage;
 
+/**
+ * Model pengguna (tabel `users`) dengan pola Single Table Inheritance lewat kolom `role` ('admin' / 'member').
+ * Relasi: 1 member memiliki banyak Booking; 1 admin dapat memverifikasi banyak Pembayaran.
+ */
 class User extends Authenticatable
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
@@ -34,7 +38,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
-            'password' => 'hashed',
+            'password' => 'hashed', // otomatis di-hash (Bcrypt) setiap kali disimpan
             'tanggal_daftar' => 'date',
         ];
     }

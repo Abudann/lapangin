@@ -9,12 +9,20 @@ use DomainException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
+/**
+ * Menangani unggah bukti pembayaran (DP 50% atau Lunas) oleh member.
+ */
 class PembayaranController extends Controller
 {
+    /**
+     * Validasi format/ukuran berkas (JPG/PNG/PDF maks 2 MB), cek kepemilikan booking,
+     * lalu serahkan penyimpanan file & perubahan status ke PaymentService.
+     */
     public function store(Request $request, string $kodeBooking, PaymentService $paymentService): RedirectResponse
     {
         $booking = Booking::query()->where('kode_booking', $kodeBooking)->firstOrFail();
 
+        // Pastikan member tidak bisa mengunggah bukti ke booking orang lain
         abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
 
         $validated = $request->validate([

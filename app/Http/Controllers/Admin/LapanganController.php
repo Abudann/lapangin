@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
+/**
+ * CRUD master Lapangan di panel Admin (tarif siang/malam, status aktif/perawatan, fasilitas, dan foto).
+ */
 class LapanganController extends Controller
 {
     public function index(Request $request): View
@@ -103,6 +106,9 @@ class LapanganController extends Controller
             ->with('success', 'Data lapangan berhasil diperbarui.');
     }
 
+    /**
+     * Menghapus lapangan beserta fotonya — ditolak jika sudah pernah dipakai transaksi booking.
+     */
     public function destroy(Lapangan $lapangan): RedirectResponse
     {
         if ($lapangan->detailBookings()->exists()) {
@@ -120,6 +126,9 @@ class LapanganController extends Controller
             ->with('success', 'Data lapangan berhasil dihapus.');
     }
 
+    /**
+     * Validasi form lapangan + ubah input fasilitas pisah koma menjadi array JSON.
+     */
     private function validateData(Request $request): array
     {
         $validated = $request->validate([
@@ -148,6 +157,9 @@ class LapanganController extends Controller
         return $validated;
     }
 
+    /**
+     * Menghasilkan slug URL unik (dipakai di /lapangan/{slug}) agar tidak bentrok antar lapangan.
+     */
     private function uniqueSlug(string $nama, ?int $ignoreId = null): string
     {
         $base = Str::slug($nama) ?: 'lapangan';

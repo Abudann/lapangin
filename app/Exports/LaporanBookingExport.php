@@ -9,6 +9,14 @@ use Maatwebsite\Excel\Concerns\ShouldAutoSize;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithMapping;
 
+/**
+ * Konfigurasi ekspor laporan transaksi ke Excel (.xlsx) melalui package Maatwebsite/Excel.
+ * Dipanggil oleh Admin\LaporanController::exportExcel() dengan koleksi booking yang sudah difilter.
+ */
+/**
+ * Kelas ekspor Excel (.xlsx) untuk laporan transaksi admin via Maatwebsite/Excel.
+ * Dipanggil oleh Admin\LaporanController::exportExcel() dengan koleksi booking yang sudah difilter.
+ */
 class LaporanBookingExport implements FromCollection, ShouldAutoSize, WithHeadings, WithMapping
 {
     /**

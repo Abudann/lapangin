@@ -8,10 +8,17 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
+/**
+ * Mengelola autentikasi akun: login, registrasi member baru, dan logout.
+ */
 class AuthController extends Controller
 {
+    /**
+     * Menampilkan halaman login (resources/views/auth/login.blade.php).
+     */
     public function showLogin(Request $request): View
     {
+        // Izinkan redirect balik ke path internal saja (diawali '/' bukan '//') untuk mencegah open redirect
         $redirect = $request->query('redirect');
         if (is_string($redirect) && str_starts_with($redirect, '/') && ! str_starts_with($redirect, '//')) {
             $request->session()->put('url.intended', $redirect);
@@ -20,6 +27,9 @@ class AuthController extends Controller
         return view('auth.login');
     }
 
+    /**
+     * Memverifikasi kredensial email & password (Bcrypt) lalu mengarahkan sesuai role.
+     */
     public function login(Request $request): RedirectResponse
     {
         $credentials = $request->validate([
@@ -35,6 +45,7 @@ class AuthController extends Controller
                 ]);
         }
 
+        // Regenerasi ID sesi setelah login berhasil untuk mencegah serangan session fixation
         $request->session()->regenerate();
 
         $target = $request->user()->isAdmin()
@@ -44,11 +55,17 @@ class AuthController extends Controller
         return redirect()->intended($target);
     }
 
+    /**
+     * Menampilkan form registrasi akun member (resources/views/auth/register.blade.php).
+     */
     public function showRegister(): View
     {
         return view('auth.register');
     }
 
+    /**
+     * Mendaftarkan pengguna baru — role selalu dikunci 'member' di server (tidak bisa diubah dari form).
+     */
     public function register(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -59,6 +76,7 @@ class AuthController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
+        // Password otomatis di-hash (Bcrypt) oleh cast 'hashed' pada model User
         $user = User::create([
             'nama' => $data['nama'],
             'email' => $data['email'],
@@ -77,6 +95,9 @@ class AuthController extends Controller
             ->with('success', 'Akun member berhasil dibuat. Selamat datang di LapangIn.');
     }
 
+    /**
+     * Mengakhiri sesi login sekaligus mereset session & CSRF token.
+     */
     public function logout(Request $request): RedirectResponse
     {
         Auth::logout();

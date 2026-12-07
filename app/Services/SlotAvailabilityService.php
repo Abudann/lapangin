@@ -5,6 +5,10 @@ namespace App\Services;
 use App\Models\DetailBooking;
 use Illuminate\Support\Carbon;
 
+/**
+ * Menyediakan data kalender 7 hari ke depan dan peta jam mana saja yang sudah terpesan
+ * untuk komponen pemilih jadwal (slot picker) di halaman beranda dan detail lapangan.
+ */
 class SlotAvailabilityService
 {
     public const OPEN_HOUR = 7;
@@ -14,7 +18,7 @@ class SlotAvailabilityService
     public const NIGHT_FROM = 18;
 
     /**
-     * Daftar hari ke depan untuk pemilih tanggal slot picker.
+     * Membuat daftar N hari ke depan (default 7 hari) beserta label Bahasa Indonesia untuk tab tanggal.
      */
     public function upcomingDays(int $count = 7): array
     {
@@ -35,8 +39,9 @@ class SlotAvailabilityService
     }
 
     /**
-     * Mengembalikan jam mulai yang sudah terpesan (int 7..22) per tanggal Y-m-d.
-     * Hanya memperhitungkan booking aktif atau menunggu_bayar yang belum melewati batas_bayar.
+     * Mengembalikan daftar jam yang sudah terisi (angka 7..22) per tanggal Y-m-d untuk 1 lapangan.
+     * Hanya booking aktif atau 'menunggu_bayar' yang belum lewat batas_bayar yang mengunci slot;
+     * status dibatalkan/kedaluwarsa/ditolak otomatis dianggap kosong kembali.
      *
      * @param  array<int, string>  $dates
      * @return array<string, array<int, int>>
@@ -68,6 +73,7 @@ class SlotAvailabilityService
             })
             ->get(['tanggal_main', 'jam_mulai', 'jam_selesai']);
 
+        // Urai rentang jam_mulai..jam_selesai tiap record detail_booking menjadi angka jam per 1 jam
         foreach ($details as $detail) {
             $dateKey = $detail->tanggal_main->toDateString();
             if (! array_key_exists($dateKey, $result)) {

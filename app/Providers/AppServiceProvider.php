@@ -12,6 +12,9 @@ use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 use League\Flysystem\Filesystem;
 
+/**
+ * Konfigurasi global yang dijalankan otomatis setiap kali aplikasi Laravel booting.
+ */
 class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
@@ -21,10 +24,12 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Paksa skema HTTPS di production (Vercel) agar link asset & form tidak terkena mixed-content
         if ($this->app->environment('production') || request()->header('X-Forwarded-Proto') === 'https') {
             URL::forceScheme('https');
         }
 
+        // Daftarkan driver storage custom 'supabase' untuk menyimpan foto & bukti transfer saat online
         Storage::extend('supabase', function ($app, array $config) {
             $adapter = new SupabaseStorageAdapter(
                 baseUrl: (string) ($config['url'] ?? ''),
@@ -39,6 +44,7 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
+        // View Composer: otomatis kirim jumlah antrean pembayaran menunggu ke badge sidebar admin di semua halaman admin
         View::composer('components.admin-sidebar', function ($view) {
             $pendingCount = 0;
 

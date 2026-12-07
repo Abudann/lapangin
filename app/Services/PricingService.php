@@ -5,18 +5,23 @@ namespace App\Services;
 use App\Models\Lapangan;
 use InvalidArgumentException;
 
+/**
+ * Pusat perhitungan tarif sewa lapangan (siang vs malam) dan nominal bayar (DP 50% vs Lunas 100%).
+ * Menjadi objek pengujian White Box Testing di laporan PSBO.
+ */
 class PricingService
 {
-    public const OPEN_HOUR = 7;
+    public const OPEN_HOUR = 7;          // jam buka 07:00
 
-    public const CLOSE_HOUR = 23;
+    public const CLOSE_HOUR = 23;        // jam tutup 23:00 (slot terakhir 22:00–23:00)
 
-    public const NIGHT_START_HOUR = 18;
+    public const NIGHT_START_HOUR = 18;  // mulai 18:00 berlaku tarif malam
 
-    public const DP_RATIO = 0.5;
+    public const DP_RATIO = 0.5;         // uang muka 50%
 
     /**
-     * Menghitung tarif per jam berdasarkan jam mulai (siang < 18:00, malam >= 18:00).
+     * Menghitung tarif 1 jam berdasarkan jam mulai: siang (< 18:00) atau malam (>= 18:00).
+     * Diuji White Box dengan 3 jalur independen (V(G) = 3): di luar jam operasional, tarif siang, tarif malam.
      */
     public function hitungTarifPerJam(Lapangan $lapangan, int $jamMulai): float
     {
@@ -30,7 +35,8 @@ class PricingService
     }
 
     /**
-     * Menyusun rincian biaya per slot jam (1 jam per item) dan total biaya keseluruhan.
+     * Memecah daftar jam yang dipilih user (misal [17, 18]) menjadi rincian item per jam + total biaya.
+     * Berguna saat user booking lintas tarif (misal 17:00 tarif siang + 18:00 tarif malam dalam 1 transaksi).
      *
      * @param  array<int, int|string>  $jamSlots
      * @return array{
@@ -47,6 +53,7 @@ class PricingService
      */
     public function hitungRincianSlots(Lapangan $lapangan, array $jamSlots): array
     {
+        // Buang slot duplikat dan urutkan menaik sebelum dihitung
         $normalized = array_values(array_unique(array_map('intval', $jamSlots)));
         sort($normalized);
 
@@ -77,7 +84,7 @@ class PricingService
     }
 
     /**
-     * Menghitung nominal transfer sesuai jenis pembayaran ('dp' 50% atau 'lunas' 100%).
+     * Menghitung nominal yang harus ditransfer member berdasarkan jenis bayar ('dp' 50% atau 'lunas' 100%).
      */
     public function hitungJumlahBayar(float $totalBayar, string $jenisBayar): float
     {

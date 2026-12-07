@@ -10,8 +10,15 @@ use App\Models\User;
 use App\Services\BookingService;
 use Illuminate\View\View;
 
+/**
+ * Dashboard utama Admin (GET /admin -> resources/views/admin/dashboard.blade.php).
+ * Menampilkan 4 kartu KPI, antrean bukti transfer menunggu verifikasi, dan booking terbaru.
+ */
 class DashboardController extends Controller
 {
+    /**
+     * Menghitung ringkasan KPI harian/bulanan dan memuat data panel dashboard.
+     */
     public function index(BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
@@ -24,6 +31,7 @@ class DashboardController extends Controller
             ->where('status_verifikasi', 'menunggu')
             ->count();
 
+        // Hanya hitung omzet dari transaksi valid (terkonfirmasi & selesai) di bulan berjalan
         $monthlyRevenue = (float) Booking::query()
             ->whereMonth('tanggal_booking', now()->month)
             ->whereYear('tanggal_booking', now()->year)

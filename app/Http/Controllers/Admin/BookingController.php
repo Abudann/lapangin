@@ -12,6 +12,10 @@ use Illuminate\Http\Request;
 use Illuminate\View\View;
 use Yajra\DataTables\Facades\DataTables;
 
+/**
+ * Mengelola daftar seluruh transaksi booking di panel Admin (dengan Yajra DataTables server-side)
+ * serta aksi menandai selesai atau membatalkan booking bermasalah.
+ */
 class BookingController extends Controller
 {
     private const STATUS_FILTER = [
@@ -25,6 +29,10 @@ class BookingController extends Controller
         'kedaluwarsa',
     ];
 
+    /**
+     * Halaman kerangka tabel booking admin (GET /admin/booking -> resources/views/admin/booking/index.blade.php).
+     * Baris datanya dimuat terpisah via AJAX dari method data().
+     */
     public function index(Request $request, BookingService $bookingService): View
     {
         $bookingService->expireOverdueBookings();
@@ -46,6 +54,10 @@ class BookingController extends Controller
         ]);
     }
 
+    /**
+     * Endpoint JSON untuk Yajra DataTables server-side (GET /admin/booking/data).
+     * Mendukung filter tab status, pencarian kode/member/lapangan, serta flag tombol aksi per baris.
+     */
     public function data(Request $request, BookingService $bookingService): JsonResponse
     {
         $bookingService->expireOverdueBookings();
@@ -104,6 +116,9 @@ class BookingController extends Controller
             ->toJson();
     }
 
+    /**
+     * Menandai booking terkonfirmasi menjadi 'selesai' setelah jadwal bermain rampung (PATCH /admin/booking/{booking}/selesai).
+     */
     public function complete(Booking $booking, BookingService $bookingService): RedirectResponse
     {
         try {
@@ -115,6 +130,9 @@ class BookingController extends Controller
         return back()->with('success', "Booking {$booking->kode_booking} ditandai selesai.");
     }
 
+    /**
+     * Membatalkan booking oleh admin dan membuka kembali slot serta kuota promo (PATCH /admin/booking/{booking}/batal).
+     */
     public function cancel(Booking $booking, BookingService $bookingService): RedirectResponse
     {
         try {

@@ -6,6 +6,14 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * Model rekening/e-wallet tujuan transfer (tabel `metode_pembayaran`).
+ * Relasi 1:N ke tabel `pembayaran`.
+ */
+/**
+ * Model metode pembayaran (tabel `metode_pembayaran`): daftar rekening bank & e-wallet tujuan transfer.
+ * Relasi 1:N ke tabel `pembayaran`.
+ */
 class MetodePembayaran extends Model
 {
     use HasFactory;

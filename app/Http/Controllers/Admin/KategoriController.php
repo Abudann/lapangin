@@ -9,6 +9,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
+/**
+ * CRUD master Kategori Olahraga di panel Admin (Futsal, Badminton, Basket, dsb.).
+ */
 class KategoriController extends Controller
 {
     public function index(Request $request): View
@@ -79,6 +82,9 @@ class KategoriController extends Controller
             ->with('success', 'Kategori olahraga berhasil diperbarui.');
     }
 
+    /**
+     * Menghapus kategori — ditolak otomatis jika masih memiliki lapangan terdaftar (jaga integritas relasi).
+     */
     public function destroy(KategoriOlahraga $kategori): RedirectResponse
     {
         if ($kategori->lapangan()->exists()) {
@@ -92,6 +98,9 @@ class KategoriController extends Controller
             ->with('success', 'Kategori olahraga berhasil dihapus.');
     }
 
+    /**
+     * Membuat slug URL unik dari nama kategori (tambah akhiran -2, -3, dst. jika bentrok).
+     */
     private function uniqueSlug(string $nama, ?int $ignoreId = null): string
     {
         $base = Str::slug($nama) ?: 'kategori';

@@ -8,6 +8,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
+/**
+ * CRUD master Metode Pembayaran di panel Admin (rekening bank & e-wallet tujuan transfer member).
+ */
 class MetodePembayaranController extends Controller
 {
     public function index(Request $request): View
@@ -68,6 +71,9 @@ class MetodePembayaranController extends Controller
             ->with('success', 'Metode pembayaran berhasil diperbarui.');
     }
 
+    /**
+     * Menghapus metode pembayaran — ditolak jika sudah tercatat pada riwayat pembayaran (cukup nonaktifkan).
+     */
     public function destroy(MetodePembayaran $metode_pembayaran): RedirectResponse
     {
         if ($metode_pembayaran->pembayaran()->exists()) {
