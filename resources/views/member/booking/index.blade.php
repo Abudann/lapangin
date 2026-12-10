@@ -70,6 +70,24 @@
                             <div class="flex flex-wrap items-center gap-2.5">
                                 <span class="num text-sm font-bold text-ink">{{ $booking->kode_booking }}</span>
                                 <x-status-badge :status="$booking->status_booking" />
+                                @if ($booking->reschedule_count > 0)
+                                    <span class="rounded-md bg-court-tint px-2 py-0.5 text-[11px] font-medium text-court">Jadwal diubah</span>
+                                @endif
+                                @if ($booking->refund)
+                                    <span class="rounded-md bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-medium text-[#B45309]">
+                                        Refund {{ $booking->refund->status_refund }}
+                                    </span>
+                                @endif
+                                @if ($booking->status_booking === 'selesai')
+                                    @if ($booking->ulasan)
+                                        <span class="num inline-flex items-center gap-1 rounded-md bg-canvas px-2 py-0.5 text-[11px] font-semibold text-ink ring-1 ring-hairline">
+                                            <svg class="size-3 fill-[#F59E0B] text-[#F59E0B]" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                                            {{ $booking->ulasan->rating }}/5
+                                        </span>
+                                    @else
+                                        <span class="rounded-md bg-[#FEF3C7] px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">Belum diulas</span>
+                                    @endif
+                                @endif
                                 @if ($booking->status_booking === 'menunggu_bayar' && $booking->batas_bayar)
                                     <span class="num text-[11px] font-medium text-[#B45309]">
                                         Batas bayar: {{ $booking->batas_bayar->translatedFormat('H:i') }} WIB

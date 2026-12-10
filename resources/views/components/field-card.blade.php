@@ -8,6 +8,10 @@
         'tanggal' => $tanggal,
     ]));
     $gambarUrl = $lapangan->gambarUrl();
+    $ulasanCount = (int) ($lapangan->ulasan_count ?? 0);
+    $avgRating = $ulasanCount > 0 && $lapangan->ulasan_avg_rating !== null
+        ? number_format((float) $lapangan->ulasan_avg_rating, 1)
+        : null;
 @endphp
 
 <a href="{{ $href }}"
@@ -24,11 +28,17 @@
             {{ $lapangan->kategori->nama_kategori }}
         </span>
 
-        @unless ($aktif)
+        @if (! $aktif)
             <span class="absolute right-3 top-3">
                 <x-status-badge status="perawatan" />
             </span>
-        @endunless
+        @elseif ($avgRating !== null)
+            <span class="num absolute right-3 top-3 inline-flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-[11px] font-semibold text-ink shadow-sm">
+                <svg class="size-3.5 fill-[#F59E0B] text-[#F59E0B]" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                {{ $avgRating }}
+                <span class="font-normal text-ink-muted">({{ $ulasanCount }})</span>
+            </span>
+        @endif
     </div>
 
     <div class="flex flex-1 flex-col p-4">
@@ -36,10 +46,15 @@
             <h3 class="text-base font-semibold leading-snug">{{ $lapangan->nama_lapangan }}</h3>
             <x-icon name="arrow-right" class="mt-1 size-4 shrink-0 text-ink-muted transition duration-200 group-hover:translate-x-0.5 group-hover:text-court" />
         </div>
-        <p class="mt-1 flex items-center gap-1.5 text-[13px] text-ink-secondary">
-            <x-icon name="map-pin" class="size-3.5 shrink-0" />
-            {{ $lapangan->lokasi }}
-        </p>
+        <div class="mt-1 flex items-center justify-between gap-2 text-[13px] text-ink-secondary">
+            <p class="flex min-w-0 items-center gap-1.5 truncate">
+                <x-icon name="map-pin" class="size-3.5 shrink-0" />
+                <span class="truncate">{{ $lapangan->lokasi }}</span>
+            </p>
+            @if ($avgRating === null)
+                <span class="shrink-0 text-[11px] text-ink-muted">Belum ada ulasan</span>
+            @endif
+        </div>
 
         <dl class="mt-4 grid grid-cols-2 border-t border-hairline pt-3 text-[13px]">
             <div>

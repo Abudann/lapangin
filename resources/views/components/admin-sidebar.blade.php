@@ -1,12 +1,15 @@
 @php
     $user = auth()->user();
     $badgeCount = $pendingPaymentsCount ?? 0;
+    $refundBadgeCount = $pendingRefundsCount ?? 0;
 
     $groups = [
         'Utama' => [
             ['label' => 'Dashboard', 'icon' => 'dashboard', 'route' => 'admin.dashboard', 'pattern' => 'admin.dashboard'],
             ['label' => 'Verifikasi bayar', 'icon' => 'clipboard-check', 'route' => 'admin.pembayaran.index', 'pattern' => 'admin.pembayaran.*', 'badge' => $badgeCount > 0 ? $badgeCount : null],
+            ['label' => 'Permintaan refund', 'icon' => 'rotate-ccw', 'route' => 'admin.refund.index', 'pattern' => 'admin.refund.*', 'badge' => $refundBadgeCount > 0 ? $refundBadgeCount : null],
             ['label' => 'Data booking', 'icon' => 'calendar', 'route' => 'admin.booking.index', 'pattern' => 'admin.booking.*'],
+            ['label' => 'Ulasan lapangan', 'icon' => 'message-square', 'route' => 'admin.ulasan.index', 'pattern' => 'admin.ulasan.*'],
         ],
         'Data master' => [
             ['label' => 'Kategori', 'icon' => 'tag', 'route' => 'admin.kategori.index', 'pattern' => 'admin.kategori.*'],

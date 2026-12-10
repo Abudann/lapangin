@@ -114,7 +114,7 @@ class LaporanController extends Controller
     private function queryFilteredBookings(array $filters): Builder
     {
         return Booking::query()
-            ->with(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode'])
+            ->with(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode', 'refund'])
             ->whereDate('tanggal_booking', '>=', $filters['dari'])
             ->whereDate('tanggal_booking', '<=', $filters['sampai'])
             ->when($filters['status'] === 'valid', fn (Builder $q) => $q->whereIn('status_booking', ['terkonfirmasi', 'selesai']))
@@ -134,14 +134,15 @@ class LaporanController extends Controller
     }
 
     /**
-     * Menghitung ringkasan angka (total transaksi, omzet transaksi valid, diskon, dan dana terbayar).
+     * Menghitung ringkasan angka (total transaksi, omzet transaksi valid, diskon, dana terbayar bersih, dan total refund).
      *
      * @param  Collection<int, Booking>  $bookings
-     * @return array{total_transaksi: int, total_valid: int, total_omzet: float, total_diskon: float, total_terbayar: float}
+     * @return array{total_transaksi: int, total_valid: int, total_omzet: float, total_diskon: float, total_terbayar: float, total_refund: float, jumlah_refund: int}
      */
     private function computeSummary(Collection $bookings): array
     {
         $validBookings = $bookings->filter(fn (Booking $b) => in_array($b->status_booking, ['terkonfirmasi', 'selesai'], true));
+        $refundedBookings = $bookings->filter(fn (Booking $b) => $b->refund?->status_refund === 'disetujui');
 
         return [
             'total_transaksi' => $bookings->count(),
@@ -149,8 +150,10 @@ class LaporanController extends Controller
             'total_omzet' => (float) $validBookings->sum('total_bayar'),
             'total_diskon' => (float) $validBookings->sum('potongan_diskon'),
             'total_terbayar' => (float) $bookings
-                ->filter(fn (Booking $b) => $b->pembayaran?->status_verifikasi === 'diterima')
+                ->filter(fn (Booking $b) => $b->pembayaran?->status_verifikasi === 'diterima' && $b->refund?->status_refund !== 'disetujui')
                 ->sum(fn (Booking $b) => (float) $b->pembayaran->jumlah_bayar),
+            'total_refund' => (float) $refundedBookings->sum(fn (Booking $b) => (float) $b->refund->nominal_refund),
+            'jumlah_refund' => $refundedBookings->count(),
         ];
     }
 }

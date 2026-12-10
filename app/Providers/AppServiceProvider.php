@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\Pembayaran;
+use App\Models\Refund;
 use App\Support\SupabaseStorageAdapter;
 use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Support\Facades\Schema;
@@ -44,9 +45,10 @@ class AppServiceProvider extends ServiceProvider
             );
         });
 
-        // View Composer: otomatis kirim jumlah antrean pembayaran menunggu ke badge sidebar admin di semua halaman admin
+        // View Composer: otomatis kirim jumlah antrean pembayaran & refund menunggu ke badge sidebar admin
         View::composer('components.admin-sidebar', function ($view) {
             $pendingCount = 0;
+            $pendingRefunds = 0;
 
             try {
                 if (Schema::hasTable('pembayaran')) {
@@ -54,11 +56,19 @@ class AppServiceProvider extends ServiceProvider
                         ->where('status_verifikasi', 'menunggu')
                         ->count();
                 }
+
+                if (Schema::hasTable('refund')) {
+                    $pendingRefunds = Refund::query()
+                        ->where('status_refund', 'menunggu')
+                        ->count();
+                }
             } catch (\Throwable) {
                 $pendingCount = 0;
+                $pendingRefunds = 0;
             }
 
             $view->with('pendingPaymentsCount', $pendingCount);
+            $view->with('pendingRefundsCount', $pendingRefunds);
         });
     }
 }

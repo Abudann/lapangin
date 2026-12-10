@@ -9,6 +9,10 @@
         $gambarUrl = $lapangan->gambarUrl();
         $fasilitas = is_array($lapangan->fasilitas) ? $lapangan->fasilitas : [];
         $promoCodes = array_keys($promos);
+        $ulasanCount = (int) ($lapangan->ulasan_count ?? $ulasans->count());
+        $avgRating = $ulasanCount > 0 && $lapangan->ulasan_avg_rating !== null
+            ? round((float) $lapangan->ulasan_avg_rating, 1)
+            : null;
     @endphp
 
     <section class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10"
@@ -49,10 +53,21 @@
                         <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                             <div>
                                 <h1 class="text-2xl font-bold sm:text-3xl">{{ $lapangan->nama_lapangan }}</h1>
-                                <p class="mt-1 flex items-center gap-1.5 text-sm text-ink-secondary">
-                                    <x-icon name="map-pin" class="size-4 shrink-0" />
-                                    {{ $lapangan->lokasi }}
-                                </p>
+                                <div class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-secondary">
+                                    <p class="flex items-center gap-1.5">
+                                        <x-icon name="map-pin" class="size-4 shrink-0" />
+                                        {{ $lapangan->lokasi }}
+                                    </p>
+                                    @if ($avgRating !== null)
+                                        <a href="#ulasan-lapangan" class="inline-flex items-center gap-1 font-medium text-ink transition hover:text-court">
+                                            <svg class="size-4 fill-[#F59E0B] text-[#F59E0B]" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                                            <span class="num font-bold">{{ number_format($avgRating, 1) }}</span>
+                                            <span class="text-xs text-ink-muted">({{ $ulasanCount }} ulasan)</span>
+                                        </a>
+                                    @else
+                                        <span class="text-xs text-ink-muted">Belum ada ulasan</span>
+                                    @endif
+                                </div>
                             </div>
 
                             <div class="flex gap-5 rounded-lg border border-hairline bg-canvas px-4 py-2.5 text-sm">
@@ -194,6 +209,65 @@
                         </x-empty-state>
                     </div>
                 @endif
+
+                {{-- Ulasan & Rating Penyewa (Terbuka untuk Pengunjung & Member) --}}
+                <section id="ulasan-lapangan" class="panel p-6">
+                    <div class="flex flex-col gap-3 border-b border-hairline pb-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                            <p class="eyebrow !text-[10px]">Penilaian penyewa</p>
+                            <h2 class="mt-1 text-lg font-bold text-ink">Ulasan &amp; rating lapangan</h2>
+                        </div>
+
+                        @if ($avgRating !== null)
+                            <div class="flex items-center gap-3 rounded-xl border border-hairline bg-canvas px-4 py-2.5">
+                                <div class="flex items-center gap-1">
+                                    <svg class="size-5 fill-[#F59E0B] text-[#F59E0B]" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                                    <span class="num text-xl font-extrabold text-ink">{{ number_format($avgRating, 1) }}</span>
+                                    <span class="num text-xs text-ink-muted">/ 5.0</span>
+                                </div>
+                                <span class="border-l border-hairline pl-3 text-xs text-ink-secondary">
+                                    <strong class="num text-ink">{{ $ulasanCount }}</strong> ulasan terverifikasi
+                                </span>
+                            </div>
+                        @endif
+                    </div>
+
+                    @if ($ulasans->isNotEmpty())
+                        <ul class="mt-4 divide-y divide-hairline">
+                            @foreach ($ulasans as $ulasan)
+                                <li class="py-4 first:pt-1 last:pb-0">
+                                    <div class="flex items-start justify-between gap-3">
+                                        <div class="flex items-center gap-3">
+                                            <span class="grid size-9 shrink-0 place-items-center rounded-full bg-court-tint font-display text-xs font-bold text-court">
+                                                {{ $ulasan->member?->initials() ?? 'MB' }}
+                                            </span>
+                                            <div>
+                                                <p class="text-sm font-semibold text-ink">{{ $ulasan->member?->nama ?? 'Member LapangIn' }}</p>
+                                                <p class="num text-[11px] text-ink-muted">{{ $ulasan->created_at?->translatedFormat('d M Y') }}</p>
+                                            </div>
+                                        </div>
+
+                                        <div class="flex items-center gap-0.5" aria-label="Rating {{ $ulasan->rating }} dari 5">
+                                            @for ($star = 1; $star <= 5; $star++)
+                                                <svg class="size-4 {{ $star <= $ulasan->rating ? 'fill-[#F59E0B] text-[#F59E0B]' : 'fill-none text-hairline' }}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                                                </svg>
+                                            @endfor
+                                        </div>
+                                    </div>
+
+                                    @if ($ulasan->komentar)
+                                        <p class="mt-2.5 text-sm leading-relaxed text-ink-secondary">{{ $ulasan->komentar }}</p>
+                                    @endif
+                                </li>
+                            @endforeach
+                        </ul>
+                    @else
+                        <div class="mt-4 rounded-xl border border-dashed border-hairline bg-canvas px-4 py-6 text-center text-xs text-ink-secondary">
+                            Belum ada ulasan untuk lapangan ini. Member dapat memberikan rating setelah menyelesaikan jadwal bermain.
+                        </div>
+                    @endif
+                </section>
             </div>
 
             {{-- Kolom kanan: Sticky Ringkasan Pemesanan --}}

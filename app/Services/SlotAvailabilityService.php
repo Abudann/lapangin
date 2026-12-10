@@ -46,7 +46,7 @@ class SlotAvailabilityService
      * @param  array<int, string>  $dates
      * @return array<string, array<int, int>>
      */
-    public function bookedHoursForDates(int $lapanganId, array $dates): array
+    public function bookedHoursForDates(int $lapanganId, array $dates, ?int $ignoreBookingId = null): array
     {
         $dates = array_values(array_unique(array_filter($dates)));
         $result = array_fill_keys($dates, []);
@@ -59,6 +59,7 @@ class SlotAvailabilityService
 
         $details = DetailBooking::query()
             ->where('lapangan_id', $lapanganId)
+            ->when($ignoreBookingId !== null, fn ($query) => $query->where('booking_id', '!=', $ignoreBookingId))
             ->where(function ($query) use ($dates) {
                 foreach ($dates as $date) {
                     $query->orWhereDate('tanggal_main', $date);

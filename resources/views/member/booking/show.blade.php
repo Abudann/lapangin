@@ -9,10 +9,15 @@
         $firstDetail = $details->first();
         $lapangan = $firstDetail?->lapangan;
         $pembayaran = $booking->pembayaran;
+        $refund = $booking->refund;
+        $ulasan = $booking->ulasan;
         $canUpload = in_array($booking->status_booking, ['menunggu_bayar', 'ditolak'], true)
             && ! ($booking->status_booking === 'menunggu_bayar' && $booking->batas_bayar?->isPast());
         $canCancel = in_array($booking->status_booking, ['menunggu_bayar', 'ditolak'], true);
         $canDownloadPdf = in_array($booking->status_booking, ['terkonfirmasi', 'selesai'], true);
+        $canReschedule = (bool) ($rescheduleCheck['allowed'] ?? false);
+        $canRefund = (bool) ($refundCheck['allowed'] ?? false);
+        $openRefundFormOnError = $errors->hasAny(['bank_tujuan', 'nomor_rekening', 'atas_nama', 'alasan']);
         $deadlineIso = $booking->status_booking === 'menunggu_bayar' && $booking->batas_bayar
             ? $booking->batas_bayar->toIso8601String()
             : null;
@@ -29,6 +34,9 @@
                  previewUrl: null,
                  previewIsPdf: false,
                  fileName: '',
+                 showRefundForm: @js($openRefundFormOnError),
+                 reviewRating: {{ (int) old('rating', 5) }},
+                 reviewHover: 0,
                  init() {
                      if (this.statusBooking === 'menunggu_bayar' && this.deadline) {
                          this.tick();
@@ -102,6 +110,21 @@
                     </a>
                 @endif
 
+                @if ($canReschedule)
+                    <a href="{{ route('member.booking.reschedule.form', $booking->kode_booking) }}" class="btn-ghost text-xs">
+                        <x-icon name="refresh-cw" class="size-4" />
+                        Ubah jadwal
+                    </a>
+                @endif
+
+                @if ($canRefund)
+                    <button type="button" @click="showRefundForm = !showRefundForm"
+                            class="btn border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2]">
+                        <x-icon name="rotate-ccw" class="size-4" />
+                        {{ $refund?->status_refund === 'ditolak' ? 'Ajukan ulang refund' : 'Ajukan refund' }}
+                    </button>
+                @endif
+
                 @if ($canCancel)
                     <form action="{{ route('member.booking.cancel', $booking->kode_booking) }}" method="POST"
                           onsubmit="return confirm('Batalkan booking {{ $booking->kode_booking }}? Slot akan dilepaskan kembali.')">
@@ -113,6 +136,38 @@
                 @endif
             </div>
         </div>
+
+        {{-- Info kebijakan H-2 untuk booking terkonfirmasi --}}
+        @if ($booking->status_booking === 'terkonfirmasi' && (! $canRefund || ! $canReschedule))
+            <div class="mt-4 flex items-start gap-2.5 rounded-xl border border-hairline bg-canvas px-4 py-3 text-xs text-ink-secondary">
+                <x-icon name="info" class="mt-0.5 size-4 shrink-0 text-ink-muted" />
+                <div class="space-y-0.5">
+                    @if ($daysUntilPlay !== null && $daysUntilPlay < 3)
+                        <p><strong class="text-ink">Batas H-2 tercapai.</strong> Perubahan jadwal dan pengajuan refund hanya dapat dilakukan maksimal H-3 sebelum tanggal bermain.</p>
+                    @else
+                        @if (! $canReschedule && ! empty($rescheduleCheck['reason']))
+                            <p>{{ $rescheduleCheck['reason'] }}</p>
+                        @endif
+                        @if (! $canRefund && ! empty($refundCheck['reason']))
+                            <p>{{ $refundCheck['reason'] }}</p>
+                        @endif
+                    @endif
+                </div>
+            </div>
+        @endif
+
+        {{-- Riwayat perubahan jadwal jika pernah reschedule --}}
+        @if ($booking->reschedule_count > 0 && $booking->jadwal_sebelumnya)
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-court-ring bg-court-tint/60 px-5 py-3 text-xs text-court-hover">
+                <div>
+                    <strong>Jadwal telah diubah (1/1).</strong>
+                    Jadwal sebelumnya: <span class="num font-medium">{{ $booking->jadwal_sebelumnya }}</span>
+                </div>
+                @if ($booking->rescheduled_at)
+                    <span class="num text-[11px] opacity-80">Diubah {{ $booking->rescheduled_at->translatedFormat('d M Y, H:i') }} WIB</span>
+                @endif
+            </div>
+        @endif
 
         {{-- Banner Countdown / Rejection Note --}}
         @if ($booking->status_booking === 'menunggu_bayar' && $booking->batas_bayar)
@@ -203,6 +258,194 @@
                         </div>
                     </dl>
                 </section>
+
+                {{-- Form Pengajuan Refund (tampil saat tombol Ajukan Refund diklik & masih sebelum H-2) --}}
+                @if ($canRefund)
+                    <section x-show="showRefundForm" x-cloak class="panel border-[#FECACA] p-6">
+                        <div class="flex items-start justify-between gap-3">
+                            <div>
+                                <p class="eyebrow !text-[10px] !text-[#B91C1C]">Pengajuan pengembalian dana</p>
+                                <h2 class="mt-1 text-lg font-bold text-ink">Formulir refund (100% dari nominal terbayar)</h2>
+                                <p class="mt-1 text-xs leading-relaxed text-ink-secondary">
+                                    Dana yang akan dikembalikan sebesar <strong class="num text-ink">{{ $rp($pembayaran?->jumlah_bayar ?? 0) }}</strong>.
+                                    Pengajuan akan ditinjau admin terlebih dahulu; setelah disetujui, booking dibatalkan dan slot dibuka kembali.
+                                </p>
+                            </div>
+                            <button type="button" @click="showRefundForm = false" class="rounded-lg p-1.5 text-ink-muted hover:bg-subtle hover:text-ink" aria-label="Tutup form refund">
+                                <x-icon name="x" class="size-4" />
+                            </button>
+                        </div>
+
+                        <form action="{{ route('member.refund.store', $booking->kode_booking) }}" method="POST" class="mt-4 space-y-4 border-t border-hairline pt-4">
+                            @csrf
+                            <div class="grid gap-4 sm:grid-cols-2">
+                                <div>
+                                    <label for="bank_tujuan" class="field-label text-xs">Bank / E-Wallet tujuan</label>
+                                    <input id="bank_tujuan" name="bank_tujuan" type="text" required
+                                           value="{{ old('bank_tujuan', $refund?->bank_tujuan) }}"
+                                           placeholder="Contoh: BCA / BRI / GoPay / DANA"
+                                           class="field-input mt-1 text-xs">
+                                    @error('bank_tujuan') <p class="field-error">{{ $message }}</p> @enderror
+                                </div>
+                                <div>
+                                    <label for="nomor_rekening" class="field-label text-xs">Nomor rekening / HP</label>
+                                    <input id="nomor_rekening" name="nomor_rekening" type="text" required
+                                           value="{{ old('nomor_rekening', $refund?->nomor_rekening) }}"
+                                           placeholder="Contoh: 1234567890"
+                                           class="field-input num mt-1 text-xs">
+                                    @error('nomor_rekening') <p class="field-error">{{ $message }}</p> @enderror
+                                </div>
+                            </div>
+
+                            <div>
+                                <label for="atas_nama" class="field-label text-xs">Nama pemilik rekening</label>
+                                <input id="atas_nama" name="atas_nama" type="text" required
+                                       value="{{ old('atas_nama', $refund?->atas_nama ?? auth()->user()->nama) }}"
+                                       class="field-input mt-1 text-xs">
+                                @error('atas_nama') <p class="field-error">{{ $message }}</p> @enderror
+                            </div>
+
+                            <div>
+                                <label for="alasan" class="field-label text-xs">Alasan pengajuan refund</label>
+                                <textarea id="alasan" name="alasan" rows="2" required
+                                          placeholder="Contoh: Tim batal bertanding karena ada jadwal mendadak."
+                                          class="field-input mt-1 text-xs">{{ old('alasan', $refund?->alasan) }}</textarea>
+                                @error('alasan') <p class="field-error">{{ $message }}</p> @enderror
+                            </div>
+
+                            <div class="flex flex-wrap items-center justify-end gap-2">
+                                <button type="button" @click="showRefundForm = false" class="btn-ghost px-4 py-2 text-xs">Batal</button>
+                                <button type="submit" class="btn border border-[#B91C1C] bg-[#B91C1C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#991B1B]">
+                                    Kirim pengajuan refund
+                                </button>
+                            </div>
+                        </form>
+                    </section>
+                @endif
+
+                {{-- Kartu Status Refund (jika pernah mengajukan refund) --}}
+                @if ($refund)
+                    <section class="panel p-6">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <p class="eyebrow !text-[10px]">Status pengembalian dana</p>
+                                <h2 class="mt-0.5 text-base font-bold text-ink">Riwayat pengajuan refund</h2>
+                            </div>
+                            <x-status-badge :status="$refund->status_refund" />
+                        </div>
+
+                        <dl class="mt-4 grid gap-3 rounded-xl border border-hairline bg-canvas p-4 text-xs sm:grid-cols-2">
+                            <div>
+                                <dt class="text-ink-muted">Nominal refund</dt>
+                                <dd class="num mt-0.5 text-sm font-bold text-ink">{{ $rp($refund->nominal_refund) }}</dd>
+                            </div>
+                            <div>
+                                <dt class="text-ink-muted">Rekening tujuan</dt>
+                                <dd class="mt-0.5 font-semibold text-ink">{{ $refund->bank_tujuan }} · <span class="num">{{ $refund->nomor_rekening }}</span></dd>
+                                <dd class="text-[11px] text-ink-muted">a.n. {{ $refund->atas_nama }}</dd>
+                            </div>
+                            <div class="sm:col-span-2">
+                                <dt class="text-ink-muted">Alasan pengajuan</dt>
+                                <dd class="mt-0.5 text-ink">{{ $refund->alasan }}</dd>
+                            </div>
+                            @if ($refund->catatan_admin)
+                                <div class="sm:col-span-2 rounded-lg border border-hairline bg-surface px-3 py-2">
+                                    <dt class="font-semibold text-ink">Catatan admin {{ $refund->admin ? '(' . $refund->admin->nama . ')' : '' }}</dt>
+                                    <dd class="mt-0.5 text-ink-secondary">{{ $refund->catatan_admin }}</dd>
+                                </div>
+                            @endif
+                        </dl>
+
+                        @if ($refund->buktiUrl())
+                            <div class="mt-4 border-t border-hairline pt-4">
+                                <p class="mb-2 text-xs font-medium text-ink-secondary">Bukti transfer refund dari admin</p>
+                                @if ($refund->isPdfProof())
+                                    <a href="{{ $refund->buktiUrl() }}" target="_blank" class="btn-ghost text-xs">
+                                        <x-icon name="file-text" class="size-4" />
+                                        Buka bukti refund PDF
+                                    </a>
+                                @else
+                                    <a href="{{ $refund->buktiUrl() }}" target="_blank" class="block overflow-hidden rounded-xl border border-hairline bg-canvas p-2">
+                                        <img src="{{ $refund->buktiUrl() }}" alt="Bukti refund {{ $booking->kode_booking }}" class="max-h-56 w-full rounded-lg object-contain">
+                                    </a>
+                                @endif
+                            </div>
+                        @endif
+                    </section>
+                @endif
+
+                {{-- Kartu Ulasan & Rating Lapangan (khusus booking selesai) --}}
+                @if ($booking->status_booking === 'selesai')
+                    <section class="panel p-6">
+                        <p class="eyebrow !text-[10px]">Penilaian pengalaman bermain</p>
+                        <h2 class="mt-1 text-lg font-bold text-ink">
+                            {{ $ulasan ? 'Ulasan kamu untuk ' . ($lapangan?->nama_lapangan ?? 'lapangan ini') : 'Beri rating & ulasan lapangan' }}
+                        </h2>
+
+                        @if ($ulasan)
+                            <div class="mt-4 rounded-xl border border-hairline bg-canvas p-4">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex items-center gap-1">
+                                        @for ($star = 1; $star <= 5; $star++)
+                                            <svg class="size-5 {{ $star <= $ulasan->rating ? 'fill-[#F59E0B] text-[#F59E0B]' : 'fill-none text-hairline' }}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                                            </svg>
+                                        @endfor
+                                        <span class="num ml-1.5 text-sm font-bold text-ink">{{ $ulasan->rating }}/5</span>
+                                    </div>
+                                    <span class="num text-[11px] text-ink-muted">Dikirim {{ $ulasan->created_at?->translatedFormat('d M Y') }}</span>
+                                </div>
+                                @if ($ulasan->komentar)
+                                    <p class="mt-2.5 text-sm leading-relaxed text-ink-secondary">{{ $ulasan->komentar }}</p>
+                                @else
+                                    <p class="mt-2 text-xs italic text-ink-muted">Dikirim tanpa komentar tertulis.</p>
+                                @endif
+                            </div>
+                        @else
+                            <p class="mt-1 text-xs text-ink-secondary">
+                                Bagikan penilaianmu mengenai kondisi lapangan, pencahayaan, atau fasilitas untuk membantu penyewa lain.
+                            </p>
+
+                            <form action="{{ route('member.ulasan.store', $booking->kode_booking) }}" method="POST" class="mt-4 space-y-4">
+                                @csrf
+                                <input type="hidden" name="rating" :value="reviewRating">
+
+                                <div>
+                                    <span class="field-label text-xs">Pilih rating bintang</span>
+                                    <div class="mt-2 flex items-center gap-1.5" @mouseleave="reviewHover = 0">
+                                        @for ($star = 1; $star <= 5; $star++)
+                                            <button type="button"
+                                                    @click="reviewRating = {{ $star }}"
+                                                    @mouseenter="reviewHover = {{ $star }}"
+                                                    class="rounded-md p-1 transition hover:scale-110 focus:outline-none"
+                                                    aria-label="Beri {{ $star }} bintang">
+                                                <svg class="size-7 transition"
+                                                     :class="(reviewHover || reviewRating) >= {{ $star }} ? 'fill-[#F59E0B] text-[#F59E0B]' : 'fill-none text-ink-muted/40'"
+                                                     viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                                                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                                                </svg>
+                                            </button>
+                                        @endfor
+                                        <span class="num ml-2 text-sm font-bold text-ink" x-text="reviewRating + ' / 5'"></span>
+                                    </div>
+                                    @error('rating') <p class="field-error">{{ $message }}</p> @enderror
+                                </div>
+
+                                <div>
+                                    <label for="komentar" class="field-label text-xs">Komentar ulasan (opsional)</label>
+                                    <textarea id="komentar" name="komentar" rows="3"
+                                              placeholder="Ceritakan pengalaman bermainmu di lapangan ini…"
+                                              class="field-input mt-1 text-xs">{{ old('komentar') }}</textarea>
+                                    @error('komentar') <p class="field-error">{{ $message }}</p> @enderror
+                                </div>
+
+                                <button type="submit" class="btn-primary px-5 py-2.5 text-xs">
+                                    Kirim ulasan &amp; rating
+                                </button>
+                            </form>
+                        @endif
+                    </section>
+                @endif
             </div>
 
             {{-- Kolom Kanan: Instruksi & Form Pembayaran / Status Pembayaran --}}

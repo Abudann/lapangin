@@ -10,6 +10,7 @@ use App\Models\Pembayaran;
 use App\Models\Promo;
 use App\Models\User;
 use Database\Seeders\DemoBookingSeeder;
+use Database\Seeders\FeatureEnhancementDemoSeeder;
 use Database\Seeders\MasterDataSeeder;
 use Database\Seeders\UserSeeder;
 use Illuminate\Console\Command;
@@ -67,6 +68,20 @@ class BootstrapProductionData extends Command
                 $this->info('Menjalankan DemoBookingSeeder...');
                 $this->call('db:seed', [
                     '--class' => DemoBookingSeeder::class,
+                    '--force' => true,
+                ]);
+            }
+
+            // Seeder satu kali (idempoten) untuk data demo Refund H-2, Reschedule H-2, & Ulasan/Rating
+            if (
+                ! Booking::query()->where('kode_booking', 'BK-DEMO-0006')->exists()
+                && Lapangan::query()->exists()
+                && User::query()->where('role', 'admin')->exists()
+                && User::query()->where('role', 'member')->exists()
+            ) {
+                $this->info('Menjalankan FeatureEnhancementDemoSeeder...');
+                $this->call('db:seed', [
+                    '--class' => FeatureEnhancementDemoSeeder::class,
                     '--force' => true,
                 ]);
             }

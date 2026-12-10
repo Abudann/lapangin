@@ -93,7 +93,13 @@
         <div class="panel p-5">
             <p class="text-xs font-medium text-ink-secondary">Dana masuk terverifikasi</p>
             <p class="num mt-2 text-2xl font-bold text-ink">{{ $rp($summary['total_terbayar']) }}</p>
-            <p class="mt-1 text-xs text-ink-muted">Termasuk DP 50% &amp; Lunas</p>
+            <p class="mt-1 text-xs text-ink-muted">
+                @if (($summary['jumlah_refund'] ?? 0) > 0)
+                    Refund disetujui: <span class="num text-[#B91C1C]">{{ $rp($summary['total_refund']) }} ({{ $summary['jumlah_refund'] }})</span>
+                @else
+                    Termasuk DP 50% &amp; Lunas
+                @endif
+            </p>
         </div>
     </div>
 

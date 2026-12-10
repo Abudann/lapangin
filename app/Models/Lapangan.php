@@ -66,4 +66,9 @@ class Lapangan extends Model
     {
         return $this->hasMany(DetailBooking::class, 'lapangan_id');
     }
+
+    public function ulasan(): HasMany
+    {
+        return $this->hasMany(Ulasan::class, 'lapangan_id');
+    }
 }

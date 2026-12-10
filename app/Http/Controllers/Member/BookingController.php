@@ -9,6 +9,8 @@ use App\Models\MetodePembayaran;
 use App\Services\BookingService;
 use App\Services\PricingService;
 use App\Services\PromoService;
+use App\Services\RefundService;
+use App\Services\SlotAvailabilityService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use DomainException;
 use Illuminate\Http\JsonResponse;
@@ -49,7 +51,7 @@ class BookingController extends Controller
 
         // Ambil hanya booking milik user yang login, di-filter status jika dipilih
         $bookings = Booking::query()
-            ->with(['detailBookings.lapangan.kategori', 'pembayaran.metode', 'promo'])
+            ->with(['detailBookings.lapangan.kategori', 'pembayaran.metode', 'promo', 'refund', 'ulasan'])
             ->where('member_id', $request->user()->id)
             ->when($status !== 'semua', fn ($q) => $q->where('status_booking', $status))
             ->latest('id')
@@ -167,14 +169,26 @@ class BookingController extends Controller
     }
 
     /**
-     * Halaman Detail Booking & Form Upload Bukti Transfer (GET /booking/{kodeBooking}).
+     * Halaman Detail Booking & Form Upload Bukti Transfer / Refund / Reschedule / Ulasan (GET /booking/{kodeBooking}).
      */
-    public function show(Request $request, string $kodeBooking, BookingService $bookingService): View
-    {
+    public function show(
+        Request $request,
+        string $kodeBooking,
+        BookingService $bookingService,
+        RefundService $refundService
+    ): View {
         $bookingService->expireOverdueBookings();
 
         $booking = Booking::query()
-            ->with(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode', 'pembayaran.admin'])
+            ->with([
+                'member',
+                'promo',
+                'detailBookings.lapangan.kategori',
+                'pembayaran.metode',
+                'pembayaran.admin',
+                'refund.admin',
+                'ulasan',
+            ])
             ->where('kode_booking', $kodeBooking)
             ->firstOrFail();
 
@@ -189,7 +203,103 @@ class BookingController extends Controller
         return view('member.booking.show', [
             'booking' => $booking,
             'metodes' => $metodes,
+            'daysUntilPlay' => $bookingService->daysUntilPlay($booking),
+            'rescheduleCheck' => $bookingService->canReschedule($booking),
+            'refundCheck' => $refundService->canRequestRefund($booking),
         ]);
+    }
+
+    /**
+     * Halaman Pilih Jadwal Baru untuk Reschedule (GET /booking/{kodeBooking}/reschedule).
+     */
+    public function rescheduleForm(
+        Request $request,
+        string $kodeBooking,
+        BookingService $bookingService,
+        SlotAvailabilityService $slots
+    ): View|RedirectResponse {
+        $bookingService->expireOverdueBookings();
+
+        $booking = Booking::query()
+            ->with(['detailBookings.lapangan.kategori', 'refund', 'pembayaran'])
+            ->where('kode_booking', $kodeBooking)
+            ->firstOrFail();
+
+        abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
+
+        $check = $bookingService->canReschedule($booking);
+        if (! $check['allowed']) {
+            return redirect()
+                ->route('member.booking.show', $booking->kode_booking)
+                ->with('error', $check['reason'] ?? 'Booking ini tidak dapat diubah jadwalnya.');
+        }
+
+        $details = $booking->detailBookings->sortBy('jam_mulai')->values();
+        $lapangan = $details->first()->lapangan;
+        $days = $slots->upcomingDays(BookingService::RESCHEDULE_HORIZON_DAYS);
+        $dates = array_column($days, 'date');
+        $booked = $slots->bookedHoursForDates($lapangan->id, $dates, $booking->id);
+
+        $currentDate = $details->first()->tanggal_main->toDateString();
+        $currentHours = $details->map(fn ($d) => (int) substr((string) $d->jam_mulai, 0, 2))->sort()->values()->all();
+
+        return view('member.booking.reschedule', [
+            'booking' => $booking,
+            'lapangan' => $lapangan,
+            'days' => $days,
+            'booked' => $booked,
+            'currentDate' => $currentDate,
+            'currentHours' => $currentHours,
+            'requiredSlotCount' => $details->count(),
+            'requiredTotalBiaya' => (float) $booking->total_biaya,
+            'currentHour' => (int) now()->format('G'),
+        ]);
+    }
+
+    /**
+     * Menyimpan perubahan jadwal booking secara atomik (POST /booking/{kodeBooking}/reschedule).
+     */
+    public function reschedule(Request $request, string $kodeBooking, BookingService $bookingService): RedirectResponse
+    {
+        $booking = Booking::query()
+            ->with(['detailBookings.lapangan', 'refund'])
+            ->where('kode_booking', $kodeBooking)
+            ->firstOrFail();
+
+        abort_if((int) $booking->member_id !== (int) $request->user()->id, 403);
+
+        $validated = $request->validate([
+            'tanggal' => ['required', 'date_format:Y-m-d'],
+            'slots' => ['required'],
+        ], [
+            'tanggal.required' => 'Pilih tanggal bermain baru terlebih dahulu.',
+            'slots.required' => 'Pilih slot jam baru terlebih dahulu.',
+        ]);
+
+        $slotInts = $this->parseSlots($validated['slots']);
+        if ($slotInts === []) {
+            return redirect()
+                ->route('member.booking.reschedule.form', $booking->kode_booking)
+                ->with('error', 'Pilih slot jam baru terlebih dahulu.');
+        }
+
+        try {
+            $bookingService->rescheduleBooking(
+                $booking,
+                $request->user(),
+                $validated['tanggal'],
+                $slotInts
+            );
+        } catch (DomainException $e) {
+            return redirect()
+                ->route('member.booking.reschedule.form', $booking->kode_booking)
+                ->withInput()
+                ->with('error', $e->getMessage());
+        }
+
+        return redirect()
+            ->route('member.booking.show', $booking->kode_booking)
+            ->with('success', "Jadwal booking {$booking->kode_booking} berhasil diperbarui.");
     }
 
     /**

@@ -31,6 +31,8 @@ class HomeController extends Controller
         $kategori = KategoriOlahraga::query()->orderBy('nama_kategori')->get();
         $lapangan = Lapangan::query()
             ->with('kategori') // eager load relasi kategori supaya hemat query (hindari N+1)
+            ->withAvg('ulasan', 'rating')
+            ->withCount('ulasan')
             ->orderByDesc('status_aktif')
             ->orderBy('nama_lapangan')
             ->get();
@@ -63,6 +65,8 @@ class HomeController extends Controller
         $kategori = KategoriOlahraga::query()->orderBy('nama_kategori')->get();
         $lapangan = Lapangan::query()
             ->with('kategori')
+            ->withAvg('ulasan', 'rating')
+            ->withCount('ulasan')
             ->orderByDesc('status_aktif')
             ->orderBy('nama_lapangan')
             ->get();
@@ -89,8 +93,16 @@ class HomeController extends Controller
         // Cari 1 lapangan berdasarkan slug URL; jika tidak ada, otomatis tampilkan 404 Not Found
         $lapangan = Lapangan::query()
             ->with('kategori')
+            ->withAvg('ulasan', 'rating')
+            ->withCount('ulasan')
             ->where('slug', $slug)
             ->firstOrFail();
+
+        // Muat ulasan publik (hanya nama & avatar member — tidak mengekspos email/telepon)
+        $ulasans = $lapangan->ulasan()
+            ->with('member:id,nama,foto_profil')
+            ->latest('created_at')
+            ->get();
 
         // Siapkan kalender 7 hari ke depan beserta daftar jam yang sudah terpesan di masing-masing tanggal
         $days = $slots->upcomingDays(7);
@@ -114,6 +126,7 @@ class HomeController extends Controller
         // 'lapangan.show' merujuk ke resources/views/lapangan/show.blade.php
         return view('lapangan.show', [
             'lapangan' => $lapangan,
+            'ulasans' => $ulasans,
             'days' => $days,
             'booked' => $booked,
             'promos' => $promos,

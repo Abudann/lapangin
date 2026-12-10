@@ -33,6 +33,9 @@ class Booking extends Model
         'total_bayar',
         'status_booking',
         'batas_bayar',
+        'reschedule_count',
+        'rescheduled_at',
+        'jadwal_sebelumnya',
     ];
 
     protected function casts(): array
@@ -43,6 +46,8 @@ class Booking extends Model
             'potongan_diskon' => 'decimal:2',
             'total_bayar' => 'decimal:2',
             'batas_bayar' => 'datetime',
+            'reschedule_count' => 'integer',
+            'rescheduled_at' => 'datetime',
         ];
     }
 
@@ -64,5 +69,15 @@ class Booking extends Model
     public function pembayaran(): HasOne
     {
         return $this->hasOne(Pembayaran::class, 'booking_id');
+    }
+
+    public function refund(): HasOne
+    {
+        return $this->hasOne(Refund::class, 'booking_id');
+    }
+
+    public function ulasan(): HasOne
+    {
+        return $this->hasOne(Ulasan::class, 'booking_id');
     }
 }

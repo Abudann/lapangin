@@ -22,6 +22,15 @@ class BookingService
     // Batas waktu upload bukti bayar setelah booking dibuat (60 menit)
     public const PAYMENT_WINDOW_MINUTES = 60;
 
+    // Minimal selisih hari kalender menuju hari main agar boleh refund / reschedule (H-3 ke atas; masuk H-2 terkunci)
+    public const MIN_DAYS_BEFORE_PLAY = 3;
+
+    // Batas maksimal perubahan jadwal per transaksi booking
+    public const MAX_RESCHEDULE_COUNT = 1;
+
+    // Rentang hari ke depan yang dibuka untuk pemilihan jadwal baru saat reschedule
+    public const RESCHEDULE_HORIZON_DAYS = 14;
+
     // Dependency Injection: Laravel otomatis menyuntikkan PricingService & PromoService saat kelas ini dipakai
     public function __construct(
         private readonly PricingService $pricingService,
@@ -325,6 +334,240 @@ class BookingService
         $booking->update(['status_booking' => 'selesai']);
 
         return $booking->fresh(['member', 'promo', 'detailBookings.lapangan', 'pembayaran']);
+    }
+
+    /**
+     * Menghitung selisih hari kalender dari hari ini menuju tanggal main paling awal pada booking.
+     * Nilai 3 = H-3 (masih bisa refund/reschedule), 2 = H-2 (sudah terkunci), 0 = Hari H, negatif = lewat.
+     */
+    public function daysUntilPlay(Booking $booking): ?int
+    {
+        $details = $booking->relationLoaded('detailBookings')
+            ? $booking->detailBookings
+            : $booking->detailBookings()->get();
+
+        $earliestDate = $details
+            ->pluck('tanggal_main')
+            ->filter()
+            ->sort()
+            ->first();
+
+        if (! $earliestDate) {
+            return null;
+        }
+
+        $playDay = Carbon::parse($earliestDate)->startOfDay();
+        $today = now()->startOfDay();
+
+        return (int) $today->diffInDays($playDay, false);
+    }
+
+    /**
+     * Mengembalikan true jika hari ini masih sebelum batas H-2 (minimal H-3 / selisih >= 3 hari kalender).
+     */
+    public function isBeforeHMinus2(Booking $booking): bool
+    {
+        $days = $this->daysUntilPlay($booking);
+
+        return $days !== null && $days >= self::MIN_DAYS_BEFORE_PLAY;
+    }
+
+    /**
+     * Mengecek kelayakan perubahan jadwal (reschedule) untuk sebuah booking.
+     *
+     * @return array{allowed: bool, reason: ?string}
+     */
+    public function canReschedule(Booking $booking): array
+    {
+        if ($booking->status_booking !== 'terkonfirmasi') {
+            return [
+                'allowed' => false,
+                'reason' => 'Perubahan jadwal hanya tersedia untuk booking berstatus terkonfirmasi.',
+            ];
+        }
+
+        if ((int) $booking->reschedule_count >= self::MAX_RESCHEDULE_COUNT) {
+            return [
+                'allowed' => false,
+                'reason' => 'Booking ini sudah pernah diubah jadwalnya (maksimal 1 kali per booking).',
+            ];
+        }
+
+        if ($booking->refund?->status_refund === 'menunggu') {
+            return [
+                'allowed' => false,
+                'reason' => 'Tidak dapat mengubah jadwal karena pengajuan refund sedang menunggu peninjauan admin.',
+            ];
+        }
+
+        if (! $this->isBeforeHMinus2($booking)) {
+            return [
+                'allowed' => false,
+                'reason' => 'Perubahan jadwal sudah ditutup karena jadwal bermain telah memasuki batas H-2.',
+            ];
+        }
+
+        $lapangan = $booking->detailBookings->first()?->lapangan;
+        if (! $lapangan || ! $lapangan->status_aktif) {
+            return [
+                'allowed' => false,
+                'reason' => 'Lapangan sedang tidak aktif sehingga perubahan jadwal tidak tersedia.',
+            ];
+        }
+
+        return ['allowed' => true, 'reason' => null];
+    }
+
+    /**
+     * Mengubah jadwal (tanggal & slot jam) booking terkonfirmasi milik member secara atomik (Opsi A):
+     * - Minimal sebelum H-2 (>= 3 hari kalender sebelum jadwal awal) & maksimal 1x per booking.
+     * - Pada lapangan yang sama, durasi jam sama, dan total tarif sama persis (menjaga validitas DP/promo).
+     * - Memakai DB::transaction() + lockForUpdate() + isBentrok(..., ignoreBookingId) agar bebas double-booking.
+     *
+     * @param  array<int, int|string>  $jamSlots
+     */
+    public function rescheduleBooking(
+        Booking $booking,
+        User $member,
+        string $tanggalBaru,
+        array $jamSlots
+    ): Booking {
+        $this->expireOverdueBookings();
+
+        if ((int) $booking->member_id !== (int) $member->id) {
+            throw new DomainException('Anda tidak memiliki izin untuk mengubah jadwal booking ini.');
+        }
+
+        $booking->loadMissing(['detailBookings.lapangan', 'refund']);
+        $eligibility = $this->canReschedule($booking);
+        if (! $eligibility['allowed']) {
+            throw new DomainException($eligibility['reason'] ?? 'Booking ini tidak dapat diubah jadwalnya.');
+        }
+
+        $oldDetails = $booking->detailBookings->sortBy('jam_mulai')->values();
+        $lapangan = $oldDetails->first()?->lapangan;
+        if (! $lapangan) {
+            throw new DomainException('Data lapangan pada booking tidak ditemukan.');
+        }
+
+        $targetDate = Carbon::parse($tanggalBaru)->startOfDay();
+        $today = now()->startOfDay();
+        $maxDate = $today->copy()->addDays(self::RESCHEDULE_HORIZON_DAYS - 1);
+
+        if ($targetDate->lt($today)) {
+            throw new DomainException('Tanggal bermain baru tidak boleh di masa lalu.');
+        }
+
+        if ($targetDate->gt($maxDate)) {
+            throw new DomainException('Tanggal bermain baru maksimal 14 hari ke depan.');
+        }
+
+        $normalizedSlots = array_values(array_unique(array_map('intval', $jamSlots)));
+        sort($normalizedSlots);
+
+        if ($normalizedSlots === []) {
+            throw new DomainException('Pilih slot jam baru terlebih dahulu.');
+        }
+
+        if (count($normalizedSlots) !== $oldDetails->count()) {
+            throw new DomainException("Jumlah slot jam baru harus sama dengan pesanan awal ({$oldDetails->count()} jam).");
+        }
+
+        if ($targetDate->isSameDay($today)) {
+            $currentHour = (int) now()->format('G');
+            foreach ($normalizedSlots as $jam) {
+                if ($jam <= $currentHour) {
+                    throw new DomainException('Slot jam yang sudah dimulai atau terlewat tidak dapat dipilih.');
+                }
+            }
+        }
+
+        try {
+            $rincianBaru = $this->pricingService->hitungRincianSlots($lapangan, $normalizedSlots);
+        } catch (InvalidArgumentException $e) {
+            throw new DomainException($e->getMessage(), 0, $e);
+        }
+
+        if (abs($rincianBaru['total_biaya'] - (float) $booking->total_biaya) >= 0.01) {
+            throw new DomainException('Perubahan jadwal hanya berlaku untuk durasi dan total tarif yang sama. Untuk pindah ke zona tarif berbeda, silakan ajukan refund sebelum H-2 lalu buat booking baru.');
+        }
+
+        $tanggalString = $targetDate->toDateString();
+        $oldDate = $oldDetails->first()->tanggal_main->toDateString();
+        $oldHours = $oldDetails->map(fn (DetailBooking $d) => (int) substr((string) $d->jam_mulai, 0, 2))->sort()->values()->all();
+
+        if ($tanggalString === $oldDate && $normalizedSlots === $oldHours) {
+            throw new DomainException('Pilih tanggal atau slot jam yang berbeda dari jadwal saat ini.');
+        }
+
+        return DB::transaction(function () use ($booking, $lapangan, $tanggalString, $rincianBaru): Booking {
+            // Konsistensi urutan kunci: kunci baris Lapangan terlebih dulu (sama seperti createBooking), lalu Booking.
+            $lockedLapangan = Lapangan::query()->whereKey($lapangan->id)->lockForUpdate()->firstOrFail();
+            $lockedBooking = Booking::query()
+                ->with(['detailBookings.lapangan', 'refund'])
+                ->whereKey($booking->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (! $lockedLapangan->status_aktif) {
+                throw new DomainException('Lapangan sedang dalam perawatan dan tidak menerima perubahan jadwal.');
+            }
+
+            $check = $this->canReschedule($lockedBooking);
+            if (! $check['allowed']) {
+                throw new DomainException($check['reason'] ?? 'Booking ini tidak dapat diubah jadwalnya.');
+            }
+
+            foreach ($rincianBaru['items'] as $item) {
+                if ($this->isBentrok($lockedLapangan->id, $tanggalString, $item['jam_mulai'], $item['jam_selesai'], $lockedBooking->id)) {
+                    $label = substr($item['jam_mulai'], 0, 5) . '–' . substr($item['jam_selesai'], 0, 5);
+                    throw new DomainException("Slot {$label} pada {$tanggalString} sudah dipesan orang lain. Silakan pilih jam lain.");
+                }
+            }
+
+            $oldSummary = $this->formatScheduleSummary($lockedBooking);
+
+            $lockedBooking->detailBookings()->delete();
+
+            foreach ($rincianBaru['items'] as $item) {
+                DetailBooking::create([
+                    'booking_id' => $lockedBooking->id,
+                    'lapangan_id' => $lockedLapangan->id,
+                    'tanggal_main' => $tanggalString,
+                    'jam_mulai' => $item['jam_mulai'],
+                    'jam_selesai' => $item['jam_selesai'],
+                    'durasi_jam' => $item['durasi_jam'],
+                    'subtotal' => $item['subtotal'],
+                ]);
+            }
+
+            $lockedBooking->update([
+                'reschedule_count' => (int) $lockedBooking->reschedule_count + 1,
+                'rescheduled_at' => now(),
+                'jadwal_sebelumnya' => $oldSummary,
+            ]);
+
+            return $lockedBooking->fresh(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode', 'refund', 'ulasan']);
+        });
+    }
+
+    /**
+     * Menyusun ringkasan jadwal (tanggal & daftar jam) untuk disimpan sebagai riwayat jadwal sebelumnya.
+     */
+    private function formatScheduleSummary(Booking $booking): string
+    {
+        $details = $booking->detailBookings->sortBy('jam_mulai')->values();
+        $first = $details->first();
+        if (! $first) {
+            return '—';
+        }
+
+        $tanggal = $first->tanggal_main->locale('id')->translatedFormat('d M Y');
+        $slots = $details
+            ->map(fn (DetailBooking $d) => substr((string) $d->jam_mulai, 0, 5) . '–' . substr((string) $d->jam_selesai, 0, 5))
+            ->implode(', ');
+
+        return "{$tanggal} · {$slots} WIB";
     }
 
     /**

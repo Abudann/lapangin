@@ -8,11 +8,15 @@ use App\Http\Controllers\Admin\LaporanController;
 use App\Http\Controllers\Admin\MetodePembayaranController;
 use App\Http\Controllers\Admin\PembayaranController as AdminPembayaranController;
 use App\Http\Controllers\Admin\PromoController;
+use App\Http\Controllers\Admin\RefundController as AdminRefundController;
+use App\Http\Controllers\Admin\UlasanController as AdminUlasanController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\Member\BookingController as MemberBookingController;
 use App\Http\Controllers\Member\PembayaranController as MemberPembayaranController;
+use App\Http\Controllers\Member\RefundController as MemberRefundController;
+use App\Http\Controllers\Member\UlasanController as MemberUlasanController;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
@@ -55,6 +59,10 @@ Route::middleware(['auth', 'role:member'])
         Route::post('/booking/{kodeBooking}/batal', [MemberBookingController::class, 'cancel'])->name('booking.cancel'); // batalkan booking milik sendiri
         Route::get('/booking/{kodeBooking}/pdf', [MemberBookingController::class, 'pdf'])->name('booking.pdf'); // unduh bukti booking PDF
         Route::post('/booking/{kodeBooking}/pembayaran', [MemberPembayaranController::class, 'store'])->name('pembayaran.store'); // upload bukti transfer DP/Lunas
+        Route::post('/booking/{kodeBooking}/refund', [MemberRefundController::class, 'store'])->name('refund.store'); // ajukan refund sebelum H-2
+        Route::get('/booking/{kodeBooking}/reschedule', [MemberBookingController::class, 'rescheduleForm'])->name('booking.reschedule.form'); // halaman pilih jadwal baru sebelum H-2
+        Route::post('/booking/{kodeBooking}/reschedule', [MemberBookingController::class, 'reschedule'])->name('booking.reschedule'); // simpan perubahan jadwal atomik
+        Route::post('/booking/{kodeBooking}/ulasan', [MemberUlasanController::class, 'store'])->name('ulasan.store'); // kirim review & rating setelah selesai
     });
 
 // --- 5. Area Admin (prefix URL /admin, wajib login + role 'admin') ---
@@ -67,6 +75,14 @@ Route::middleware(['auth', 'role:admin'])
         // Verifikasi bukti transfer dari member
         Route::get('/pembayaran', [AdminPembayaranController::class, 'index'])->name('pembayaran.index');
         Route::post('/pembayaran/{pembayaran}/verifikasi', [AdminPembayaranController::class, 'verify'])->name('pembayaran.verify');
+
+        // Verifikasi pengajuan refund dari member
+        Route::get('/refund', [AdminRefundController::class, 'index'])->name('refund.index');
+        Route::post('/refund/{refund}/proses', [AdminRefundController::class, 'process'])->name('refund.process');
+
+        // Moderasi ulasan & rating lapangan
+        Route::get('/ulasan', [AdminUlasanController::class, 'index'])->name('ulasan.index');
+        Route::delete('/ulasan/{ulasan}', [AdminUlasanController::class, 'destroy'])->name('ulasan.destroy');
 
         // Daftar seluruh booking (server-side DataTables) serta aksi selesai & batal
         Route::get('/booking', [AdminBookingController::class, 'index'])->name('booking.index');
