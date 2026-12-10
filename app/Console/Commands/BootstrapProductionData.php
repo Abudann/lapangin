@@ -33,6 +33,12 @@ class BootstrapProductionData extends Command
         }
 
         try {
+            // Jalankan migrasi secara aman di dalam advisory lock agar container cold-start bersamaan tidak saling balapan
+            $this->call('migrate', [
+                '--force' => true,
+                '--no-interaction' => true,
+            ]);
+
             $masterIncomplete = KategoriOlahraga::query()->count() === 0
                 || Lapangan::query()->count() === 0
                 || MetodePembayaran::query()->count() === 0

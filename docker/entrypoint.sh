@@ -22,8 +22,7 @@ if [ -n "${APP_KEY:-}" ]; then
     php /var/www/html/artisan view:cache --no-interaction
 fi
 
-if [ "${RUN_MIGRATIONS:-false}" = "true" ] && { [ -n "${DB_URL:-}" ] || [ -n "${POSTGRES_URL:-}" ] || [ "${DB_HOST:-127.0.0.1}" != "127.0.0.1" ]; }; then
-    php /var/www/html/artisan migrate --force --no-interaction
+if [ "${SKIP_AUTO_MIGRATIONS:-false}" != "true" ] && { [ -n "${DB_URL:-}" ] || [ -n "${POSTGRES_URL:-}" ] || [ "${DB_HOST:-127.0.0.1}" != "127.0.0.1" ]; }; then
     php /var/www/html/artisan lapangin:bootstrap-prod --no-interaction
 fi
 
