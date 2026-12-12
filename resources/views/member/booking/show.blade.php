@@ -376,7 +376,7 @@
 
                 {{-- Kartu Ulasan & Rating Lapangan (khusus booking selesai) --}}
                 @if ($booking->status_booking === 'selesai')
-                    <section class="panel p-6">
+                    <section id="ulasan" class="panel scroll-mt-24 p-6">
                         <p class="eyebrow !text-[10px]">Penilaian pengalaman bermain</p>
                         <h2 class="mt-1 text-lg font-bold text-ink">
                             {{ $ulasan ? 'Ulasan kamu untuk ' . ($lapangan?->nama_lapangan ?? 'lapangan ini') : 'Beri rating & ulasan lapangan' }}

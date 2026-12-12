@@ -31,10 +31,11 @@ class BookingService
     // Rentang hari ke depan yang dibuka untuk pemilihan jadwal baru saat reschedule
     public const RESCHEDULE_HORIZON_DAYS = 14;
 
-    // Dependency Injection: Laravel otomatis menyuntikkan PricingService & PromoService saat kelas ini dipakai
+    // Dependency Injection: Laravel otomatis menyuntikkan PricingService, PromoService & BookingMailService saat kelas ini dipakai
     public function __construct(
         private readonly PricingService $pricingService,
         private readonly PromoService $promoService,
+        private readonly BookingMailService $bookingMailService,
     ) {}
 
     /**
@@ -82,11 +83,14 @@ class BookingService
         $now = now();
         $today = $now->toDateString();
 
-        return DB::transaction(function () use ($now, $today): int {
+        /** @var array<int, Booking> $toNotify */
+        $toNotify = [];
+
+        $completedCount = DB::transaction(function () use ($now, $today, &$toNotify): int {
             // Saring kandidat dulu di SQL: hanya status 'terkonfirmasi', bayar 'lunas' diterima,
             // dan punya jadwal main hari ini atau sebelumnya (kompatibel MariaDB, PostgreSQL, dan SQLite).
             $candidates = Booking::query()
-                ->with('detailBookings')
+                ->with(['member', 'detailBookings.lapangan', 'pembayaran'])
                 ->where('status_booking', 'terkonfirmasi')
                 ->whereHas('pembayaran', function ($query) {
                     $query->where('jenis_bayar', 'lunas')
@@ -105,13 +109,28 @@ class BookingService
 
                 // Hanya tandai selesai jika seluruh slot bermain pada booking ini sudah lewat
                 if ($latestEnd !== null && $latestEnd->lte($now)) {
-                    $booking->update(['status_booking' => 'selesai']);
+                    $shouldNotify = $booking->email_selesai_sent_at === null;
+                    $booking->update([
+                        'status_booking' => 'selesai',
+                        'email_selesai_sent_at' => $booking->email_selesai_sent_at ?? $now,
+                    ]);
                     $completedCount++;
+
+                    if ($shouldNotify) {
+                        $toNotify[] = $booking;
+                    }
                 }
             }
 
             return $completedCount;
         });
+
+        // Kirim notifikasi email SETELAH transaksi DB commit agar tidak menahan row lock saat koneksi SMTP
+        foreach ($toNotify as $completedBooking) {
+            $this->bookingMailService->sendBookingCompleted($completedBooking, true);
+        }
+
+        return $completedCount;
     }
 
     /**
@@ -327,13 +346,33 @@ class BookingService
      */
     public function markAsCompleted(Booking $booking): Booking
     {
-        if ($booking->status_booking !== 'terkonfirmasi') {
-            throw new DomainException('Hanya booking berstatus terkonfirmasi yang dapat ditandai selesai.');
+        $shouldNotify = false;
+
+        $completed = DB::transaction(function () use ($booking, &$shouldNotify): Booking {
+            $locked = Booking::query()
+                ->whereKey($booking->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($locked->status_booking !== 'terkonfirmasi') {
+                throw new DomainException('Hanya booking berstatus terkonfirmasi yang dapat ditandai selesai.');
+            }
+
+            $shouldNotify = $locked->email_selesai_sent_at === null;
+
+            $locked->update([
+                'status_booking' => 'selesai',
+                'email_selesai_sent_at' => $locked->email_selesai_sent_at ?? now(),
+            ]);
+
+            return $locked->fresh(['member', 'promo', 'detailBookings.lapangan', 'pembayaran']);
+        });
+
+        if ($shouldNotify) {
+            $this->bookingMailService->sendBookingCompleted($completed, false);
         }
 
-        $booking->update(['status_booking' => 'selesai']);
-
-        return $booking->fresh(['member', 'promo', 'detailBookings.lapangan', 'pembayaran']);
+        return $completed;
     }
 
     /**
@@ -500,7 +539,7 @@ class BookingService
             throw new DomainException('Pilih tanggal atau slot jam yang berbeda dari jadwal saat ini.');
         }
 
-        return DB::transaction(function () use ($booking, $lapangan, $tanggalString, $rincianBaru): Booking {
+        $rescheduled = DB::transaction(function () use ($booking, $lapangan, $tanggalString, $rincianBaru): Booking {
             // Konsistensi urutan kunci: kunci baris Lapangan terlebih dulu (sama seperti createBooking), lalu Booking.
             $lockedLapangan = Lapangan::query()->whereKey($lapangan->id)->lockForUpdate()->firstOrFail();
             $lockedBooking = Booking::query()
@@ -549,6 +588,10 @@ class BookingService
 
             return $lockedBooking->fresh(['member', 'promo', 'detailBookings.lapangan.kategori', 'pembayaran.metode', 'refund', 'ulasan']);
         });
+
+        $this->bookingMailService->sendBookingRescheduled($rescheduled, (string) ($rescheduled->jadwal_sebelumnya ?? '—'));
+
+        return $rescheduled;
     }
 
     /**

@@ -127,7 +127,7 @@ class BookingController extends Controller
             return back()->with('error', $e->getMessage());
         }
 
-        return back()->with('success', "Booking {$booking->kode_booking} ditandai selesai.");
+        return back()->with('success', "Booking {$booking->kode_booking} ditandai selesai dan notifikasi email dikirim ke member.");
     }
 
     /**

@@ -21,6 +21,7 @@ class RefundService
 {
     public function __construct(
         private readonly BookingService $bookingService,
+        private readonly BookingMailService $bookingMailService,
     ) {}
 
     /**
@@ -210,6 +211,10 @@ class RefundService
 
         if ($oldProofToDelete) {
             Storage::disk('public')->delete($oldProofToDelete);
+        }
+
+        if ($processed->booking) {
+            $this->bookingMailService->sendRefundProcessed($processed->booking, $processed, $keputusan);
         }
 
         return $processed;

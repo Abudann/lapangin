@@ -22,6 +22,7 @@ class PaymentService
     public function __construct(
         private readonly PricingService $pricingService,
         private readonly BookingService $bookingService,
+        private readonly BookingMailService $bookingMailService,
     ) {}
 
     /**
@@ -159,7 +160,7 @@ class PaymentService
             throw new DomainException('Catatan penolakan wajib diisi agar member memahami alasannya.');
         }
 
-        return DB::transaction(function () use ($pembayaran, $admin, $keputusan, $catatan): Pembayaran {
+        $verified = DB::transaction(function () use ($pembayaran, $admin, $keputusan, $catatan): Pembayaran {
             $locked = Pembayaran::query()
                 ->with('booking')
                 ->whereKey($pembayaran->id)
@@ -183,5 +184,15 @@ class PaymentService
 
             return $locked->fresh(['booking.member', 'booking.detailBookings.lapangan', 'metode', 'admin']);
         });
+
+        if ($verified->booking) {
+            $this->bookingMailService->sendPaymentVerified(
+                $verified->booking,
+                $keputusan,
+                $catatan !== '' ? $catatan : null
+            );
+        }
+
+        return $verified;
     }
 }

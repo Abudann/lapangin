@@ -36,6 +36,7 @@ class Booking extends Model
         'reschedule_count',
         'rescheduled_at',
         'jadwal_sebelumnya',
+        'email_selesai_sent_at',
     ];
 
     protected function casts(): array
@@ -48,6 +49,7 @@ class Booking extends Model
             'batas_bayar' => 'datetime',
             'reschedule_count' => 'integer',
             'rescheduled_at' => 'datetime',
+            'email_selesai_sent_at' => 'datetime',
         ];
     }
 
